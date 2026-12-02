@@ -234,7 +234,7 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile("Configuration d'antenne", "Ubiquiti, Comfast, Wavlink, MikroTik…", Icons.SIGNAL,
+                Tile("Antennes", "Configurer Ubiquiti, Comfast, Wavlink, MikroTik…", Icons.SIGNAL,
                     androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C))), Modifier.weight(1f)) { nav.open(Overlay.AntennaSetup) }
                 Tile("Pages du portail", "Code, import, export, versions", Icons.CODE,
                     androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF1E293B))), Modifier.weight(1f)) { nav.open(Overlay.PortalPages) }
