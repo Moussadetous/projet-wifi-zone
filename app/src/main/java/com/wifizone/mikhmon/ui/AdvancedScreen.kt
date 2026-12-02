@@ -186,7 +186,7 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
                 Text("La page que vos clients voient avant de se connecter au Wi-Fi. Modifiez-la ici, voyez le résultat tout de suite : " +
                     "l'ancienne version est gardée sur ce téléphone.", color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
-                BigButton("Portail tout prêt (sans code)", brush = Brand.Premium, icon = Icons.SPARKLE) { nav.open(Overlay.PortalReady) }
+                BigButton("Portail tout prêt", brush = Brand.Premium, icon = Icons.SPARKLE) { nav.open(Overlay.PortalReady) }
                 Spacer(Modifier.height(12.dp))
                 val st = portal
                 when {
@@ -197,7 +197,8 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
                         val p = st.getOrThrow()
                         Text("Dossier « ${p.dir} » · ${p.files.count { !it.dir }} fichiers", style = MaterialTheme.typography.labelMedium, color = Brand.Muted)
                         p.warning?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Brand.Orange, style = MaterialTheme.typography.bodySmall) }
-                        val pages = p.files.filter { !it.dir }.sortedWith(compareBy({ it.rel !in PAGE_NAMES || it.rel.endsWith(".js") }, { it.rel.contains('/') }, { it.rel }))
+                        val order = PAGE_NAMES.keys.toList()
+                        val pages = p.files.filter { !it.dir }.sortedWith(compareBy({ order.indexOf(it.rel).let { i -> if (i < 0) 100 else i } }, { it.rel.contains('/') }, { it.rel }))
                         pages.forEach { f ->
                             Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(Brand.Bg)
                                 .clickable { nav.open(Overlay.PortalPage(f.rel)) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -377,7 +378,11 @@ private fun DangerDialog(
                 extra?.let { Spacer(Modifier.height(8.dp)); it() }
                 Spacer(Modifier.height(12.dp))
                 Text("Pour confirmer, tapez « $confirmWord » :", fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(typed, { typed = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(typed, { typed = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                    placeholder = { Text(confirmWord, color = Brand.Muted.copy(alpha = 0.6f)) },
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        unfocusedBorderColor = Brand.Red.copy(alpha = 0.55f), focusedBorderColor = Brand.Red,
+                        unfocusedContainerColor = Color.White, focusedContainerColor = Color.White))
             }
         },
         confirmButton = {

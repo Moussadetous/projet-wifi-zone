@@ -42,9 +42,11 @@ object PortalDesign {
 <title>$name</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a;
-background:linear-gradient(150deg,${d.theme.c1},${d.theme.c2});display:flex;align-items:center;justify-content:center;padding:18px}
-.card{width:100%;max-width:380px;background:#fff;border-radius:26px;padding:28px 22px 18px;box-shadow:0 20px 50px rgba(0,0,0,.25);text-align:center}
+html{min-height:100%;background-color:${d.theme.c1}}
+body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#0f172a;
+display:flex;align-items:center;justify-content:center;padding:58px 18px 18px}
+.bg{position:fixed;left:0;top:0;right:0;bottom:0;z-index:-1;background-color:${d.theme.c1};background-image:linear-gradient(150deg,${d.theme.c1},${d.theme.c2})}
+.card{position:relative;width:100%;max-width:380px;background:#fff;border-radius:26px;padding:28px 22px 18px;box-shadow:0 20px 50px rgba(0,0,0,.25);text-align:center}
 .logo{width:74px;height:74px;margin:-62px auto 10px;border-radius:24px;background:linear-gradient(150deg,${d.theme.c1},${d.theme.c2});
 display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px rgba(0,0,0,.25)}
 h1{font-size:24px;margin:6px 0 4px}
@@ -86,6 +88,7 @@ function doLogin() {
   return true;
 }
 </script>
+<div class="bg"></div>
 <main class="card">
 <div class="logo"><svg width="40" height="40" viewBox="0 0 24 24" fill="#fff"><path d="M12 18.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM4.2 11.6l1.9 1.9a8.4 8.4 0 0 1 11.8 0l1.9-1.9a11 11 0 0 0-15.6 0zM.5 7.9l1.9 1.9a13.6 13.6 0 0 1 19.2 0l1.9-1.9a16.2 16.2 0 0 0-23 0zM8 15.3l1.9 1.9a3 3 0 0 1 4.2 0l1.9-1.9a5.6 5.6 0 0 0-8 0z"/></svg></div>
 <h1>$name</h1>
