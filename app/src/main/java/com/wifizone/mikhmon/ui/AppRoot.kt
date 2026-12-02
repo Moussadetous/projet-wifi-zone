@@ -89,6 +89,9 @@ sealed interface Overlay {
     object PortalPages : Overlay
     object Profiles : Overlay
     object Danger : Overlay
+    /** Configuration d'une antenne (recherche, réglages) et assistant dans son interface web. */
+    object AntennaSetup : Overlay
+    object AntennaWeb : Overlay
 }
 
 class Nav {
@@ -194,6 +197,8 @@ fun AppRoot(activity: Activity) {
             "avance:profils" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.Profiles) }
             "avance:danger" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.Danger) }
             "avance:profil" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.NewProfile) }
+            "antenne" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.AntennaSetup) }
+            "antenne:web" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.AntennaSetup); nav.open(Overlay.AntennaWeb) }
             "studio" -> scope.launch {
                 val b = runCatching { batches(Services.router.users()).firstOrNull() }.getOrNull()
                 if (b != null) nav.open(Overlay.Studio(b.title, comment = b.comment, templateId = "premium")) else nav.tab = Tab.TICKETS
@@ -294,6 +299,8 @@ fun AppRoot(activity: Activity) {
         is Overlay.PortalPages -> { PortalPagesScreen(activity, nav); return }
         is Overlay.Profiles -> { ProfilesScreen(activity, nav); return }
         is Overlay.Danger -> { DangerScreen(activity, nav); return }
+        is Overlay.AntennaSetup -> { AntennaScreen(activity, nav); return }
+        is Overlay.AntennaWeb -> { AntennaWebScreen(activity, nav); return }
         is Overlay.MikhmonUrl, null -> {}
     }
 

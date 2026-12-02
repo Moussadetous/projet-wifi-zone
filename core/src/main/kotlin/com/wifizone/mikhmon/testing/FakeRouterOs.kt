@@ -19,7 +19,16 @@ class FakeRouterOs(
     private val version: String = "7.16.1 (stable)",
     /** Le modèle propose-t-il « Back To Home » (champ back-to-home-vpn de /ip/cloud) ? */
     private val bth: Boolean = true,
+    /** Paquet Wi-Fi : « wireless » (ancien), « wifi » (RouterOS 7.13+, modèles AX) ou « none ». */
+    val radios: String = "wireless",
 ) : Closeable {
+    /** Interfaces Wi-Fi (selon [radios]) et profils de sécurité de l'ancien paquet. */
+    val wireless = if (radios == "wireless") mutableListOf(mutableMapOf(".id" to "*W1", "name" to "wlan1", "mode" to "ap-bridge", "ssid" to "MikroTik-4F2A1C",
+        "band" to "2ghz-b/g/n", "frequency" to "auto", "security-profile" to "default", "disabled" to "false", "running" to "true")) else mutableListOf()
+    val securityProfiles = mutableListOf(mutableMapOf(".id" to "*0", "name" to "default", "mode" to "none", "authentication-types" to "", "wpa2-pre-shared-key" to ""))
+    val wifi = if (radios == "wifi") mutableListOf(mutableMapOf(".id" to "*1", "name" to "wifi1", "configuration.mode" to "ap", "configuration.ssid" to "MikroTik-9C3B21",
+        "channel.band" to "5ghz-ax", "security.authentication-types" to "", "disabled" to "false", "running" to "true")) else mutableListOf()
+    var identity = "Mon Routeur"
     private var bthState = "disabled"
     private val bthUsers = mutableListOf<Map<String, String>>()
     /** Pare-feu par défaut de MikroTik (defconf) : une règle dynamique puis les règles statiques. */
@@ -115,7 +124,15 @@ class FakeRouterOs(
         val t = tick.incrementAndGet()
         fun re(vararg kv: Pair<String, String>) = listOf("!re") + kv.map { "=${it.first}=${it.second}" }
         return when (s[0]) {
-            "/system/identity/print" -> listOf(re("name" to "Mon Routeur"))
+            "/system/identity/print" -> listOf(re("name" to identity))
+            "/system/identity/set" -> { args["name"]?.let { identity = it }; emptyList() }
+            "/interface/wireless/print" -> if (radios == "wireless") rows(wireless, query) else listOf(listOf("!trap", "=message=no such command prefix"))
+            "/interface/wireless/set" -> { wireless.firstOrNull { it[".id"] == args[".id"] }?.putAll(args - ".id"); emptyList() }
+            "/interface/wireless/security-profiles/print" -> if (radios == "wireless") rows(securityProfiles, query) else listOf(listOf("!trap", "=message=no such command prefix"))
+            "/interface/wireless/security-profiles/add" -> { val id = "*" + ids.incrementAndGet(); securityProfiles += (mutableMapOf(".id" to id) + args).toMutableMap(); listOf(listOf("!done", "=ret=$id")) }
+            "/interface/wireless/security-profiles/set" -> { securityProfiles.firstOrNull { it[".id"] == args[".id"] }?.putAll(args - ".id"); emptyList() }
+            "/interface/wifi/print" -> if (radios == "wifi") rows(wifi, query) else listOf(listOf("!trap", "=message=no such command prefix"))
+            "/interface/wifi/set" -> { wifi.firstOrNull { it[".id"] == args[".id"] }?.putAll(args - ".id"); emptyList() }
             "/system/resource/print" -> listOf(re("uptime" to "12d4h31m", "board-name" to "hAP ac²", "version" to version,
                 "cpu-load" to "${8 + t % 17}", "free-memory" to "84213760", "total-memory" to "134217728", "free-hdd-space" to "9000000",
                 "total-hdd-space" to "16777216", "architecture-name" to "arm", "cpu-count" to "4"))

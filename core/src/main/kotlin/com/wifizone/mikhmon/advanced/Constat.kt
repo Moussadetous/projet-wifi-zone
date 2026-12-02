@@ -89,6 +89,36 @@ object PortalCopy {
         return n
     }
 
+    /**
+     * Fichiers d'un portail importé en .zip : chemins nettoyés (dossier commun comme « hotspot/ » retiré, fichiers
+     * système ignorés, pas de « .. »). Limites : 300 fichiers, 8 Mo.
+     */
+    fun unzip(bytes: ByteArray, maxFiles: Int = 300, maxBytes: Long = 8_000_000): Map<String, ByteArray> {
+        var out: Map<String, ByteArray> = LinkedHashMap()
+        val acc = LinkedHashMap<String, ByteArray>()
+        var total = 0L
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                if (e.isDirectory) continue
+                val name = e.name.replace('\\', '/').trimStart('/')
+                val base = name.substringAfterLast('/')
+                if (name.startsWith("__MACOSX/") || base.startsWith(".") || base.isEmpty() || name.split('/').any { it == ".." }) continue
+                val data = z.readBytes()
+                total += data.size
+                if (acc.size >= maxFiles || total > maxBytes) throw PortalException("Zip trop gros pour un portail (300 fichiers et 8 Mo au plus).")
+                acc[name] = data
+            }
+        }
+        out = acc
+        while (out.isNotEmpty() && out.keys.all { it.contains('/') }) {
+            val top = out.keys.first().substringBefore('/')
+            if (!out.keys.all { it.startsWith("$top/") }) break
+            out = out.mapKeys { it.key.removePrefix("$top/") }
+        }
+        return out
+    }
+
     /** Chemin local sûr (pas de « .. » venu du routeur). */
     fun safe(base: File, rel: String): File {
         val f = File(base, rel)

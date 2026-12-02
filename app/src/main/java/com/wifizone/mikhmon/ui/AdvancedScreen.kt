@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -233,11 +234,14 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile("Pages du portail", "Code HTML et versions (experts)", Icons.CODE,
+                Tile("Configuration d'antenne", "Ubiquiti, Comfast, Wavlink, MikroTik…", Icons.SIGNAL,
+                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C))), Modifier.weight(1f)) { nav.open(Overlay.AntennaSetup) }
+                Tile("Pages du portail", "Code, import, export, versions", Icons.CODE,
                     androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF1E293B))), Modifier.weight(1f)) { nav.open(Overlay.PortalPages) }
-                Tile("Zone danger", "Supprimer, revenir au premier constat", Icons.UNDO,
-                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Brand.Red, Color(0xFF991B1B))), Modifier.weight(1f), danger = true) { nav.open(Overlay.Danger) }
             }
+            Spacer(Modifier.height(12.dp))
+            Tile("Zone danger", "Supprimer un profil, revenir au premier constat", Icons.UNDO,
+                androidx.compose.ui.graphics.Brush.linearGradient(listOf(Brand.Red, Color(0xFF991B1B))), Modifier.fillMaxWidth(), danger = true) { nav.open(Overlay.Danger) }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -249,8 +253,37 @@ fun PortalPagesScreen(activity: Activity, nav: Nav) {
     val repo = Services.advanced
     val scope = rememberCoroutineScope()
     val portal by repo.portal.collectAsState()
+    val rev by repo.revision.collectAsState()
+    val full = rememberFullAccess()
+    val guard = remember { Guard() }
     var loading by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var exportAsk by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pair<String, Map<String, ByteArray>>?>(null) }
+    var result by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val last by produceState<com.wifizone.mikhmon.advanced.AdvancedRepo.Batch?>(null, rev) { value = repo.batches().lastOrNull() }
     LaunchedEffect(Unit) { if (repo.portal.value?.isSuccess != true) { loading = true; repo.load(); loading = false } }
+
+    suspend fun zipBytes(): ByteArray { val o = java.io.ByteArrayOutputStream(); repo.exportZip(o); return o.toByteArray() }
+    val saveZip = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PortalFiles.write(activity, uri, zipBytes()) } }
+                .onSuccess { Toast.makeText(activity, "Portail enregistré sur le téléphone ✓", Toast.LENGTH_SHORT).show() }
+                .onFailure { result = "Export impossible" to (it.message ?: "Erreur") }
+        }
+    }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val name = PortalFiles.displayName(activity, uri); val bytes = PortalFiles.read(activity, uri)
+                    name to (if (PortalFiles.isZip(name, bytes)) PortalCopy.unzip(bytes) else mapOf("login.html" to bytes))
+                }
+            }.onSuccess { if (it.second.isEmpty()) result = "Import" to "Ce fichier ne contient aucune page." else pending = it }
+                .onFailure { result = "Import impossible" to (it.message ?: "Fichier illisible") }
+        }
+    }
     Column(Modifier.fillMaxSize().background(Brand.Bg)) {
         BackHeader("Pages du portail", { nav.back() }, "Le code de vos pages, pour les experts")
         androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 4.dp, 16.dp, 24.dp)) {
@@ -261,6 +294,31 @@ fun PortalPagesScreen(activity: Activity, nav: Nav) {
                     Spacer(Modifier.height(10.dp))
                     androidx.compose.material3.OutlinedButton({ scope.launch { loading = true; repo.load(); loading = false } }, enabled = !loading,
                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text(if (loading) "Lecture…" else "Relire depuis le routeur") }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedButton({ exportAsk = true }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Exporter (.zip)", maxLines = 1) }
+                        androidx.compose.material3.OutlinedButton({ if (full) pick.launch(arrayOf("*/*")) else guard.locked = true }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Importer", maxLines = 1) }
+                    }
+                    Text("Import : un portail complet en .zip (avec ses images), ou une page .html qui remplace login.html.", color = Brand.Muted,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                }
+                last?.let { b ->
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White).border(1.5.dp, Brand.Red.copy(alpha = 0.35f), RoundedCornerShape(18.dp)).padding(14.dp)) {
+                        Text("Dernière opération : ${b.label}", fontWeight = FontWeight.SemiBold)
+                        Text("le ${date(b.at)} · ${b.files.size} fichier(s)", color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                        BigButton("Revenir à l'état d'avant", brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Brand.Red, Color(0xFFB91C1C))), loading = busy, icon = Icons.UNDO) {
+                            if (!full) { guard.locked = true; return@BigButton }
+                            busy = true
+                            scope.launch {
+                                runCatching { repo.undoLast() }.onSuccess { result = "Opération annulée" to it.joinToString("\n") { l -> "• $l" } }
+                                    .onFailure { result = "Annulation impossible" to (it.message ?: "Erreur") }
+                                busy = false
+                            }
+                        }
+                        Text("N'annule que cette opération (pas tout comme au premier constat).", color = Brand.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -292,6 +350,47 @@ fun PortalPagesScreen(activity: Activity, nav: Nav) {
             }
         }
     }
+    if (exportAsk) AlertDialog(
+        onDismissRequest = { exportAsk = false },
+        title = { Text("Exporter le portail") },
+        text = { Text("Toutes les pages du portail (avec images) dans un fichier .zip : à envoyer ou à garder sur le téléphone.") },
+        confirmButton = { TextButton({
+            exportAsk = false
+            scope.launch {
+                runCatching { val z = zipBytes(); PortalFiles.share(activity, z, "portail-${portal?.getOrNull()?.dir?.replace('/', '-') ?: "hotspot"}.zip") }
+                    .onFailure { result = "Export impossible" to (it.message ?: "Erreur") }
+            }
+        }) { Text("Partager") } },
+        dismissButton = { TextButton({ exportAsk = false; saveZip.launch("portail-${portal?.getOrNull()?.dir?.replace('/', '-') ?: "hotspot"}.zip") }) { Text("Enregistrer sur le téléphone") } },
+    )
+    pending?.let { (name, files) ->
+        val login = files["login.html"]
+        val warn = login?.let { PortalDesign.loginProblems(String(it)) }.orEmpty()
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("Importer « $name » ?") },
+            text = {
+                Text("${files.size} fichier(s) seront envoyés dans le portail du routeur : " + files.keys.take(6).joinToString(", ") + (if (files.size > 6) "…" else "") +
+                    (if (login == null) "\n\nCe fichier n'a pas de login.html : est-ce bien un portail ?" else "") +
+                    (if (warn.isEmpty()) "" else "\n\nAttention (login.html) :\n" + warn.joinToString("\n") { "• $it" }) +
+                    "\n\nLes pages actuelles sont gardées : « Revenir à l'état d'avant » les remet.")
+            },
+            confirmButton = {
+                TextButton({
+                    pending = null; busy = true
+                    scope.launch {
+                        runCatching { repo.saveAll(files, "Import de « $name »") }
+                            .onSuccess { result = "Portail importé ✓" to "${files.size} fichier(s) envoyés au routeur. Pour revenir en arrière : « Revenir à l'état d'avant »." }
+                            .onFailure { result = "Import impossible" to (it.message ?: "Erreur") }
+                        busy = false
+                    }
+                }) { Text("Importer") }
+            },
+            dismissButton = { TextButton({ pending = null }) { Text("Annuler") } },
+        )
+    }
+    result?.let { (t, m) -> AlertDialog(onDismissRequest = { result = null }, title = { Text(t) }, text = { Text(m) }, confirmButton = { TextButton({ result = null }) { Text("OK") } }) }
+    LockedDialog(activity, guard)
 }
 
 // ====================================================================== profils
@@ -550,14 +649,62 @@ fun PortalPageScreen(activity: Activity, nav: Nav, rel: String) {
     var versions by remember { mutableStateOf<List<Pair<Long, File>>?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     val changed = text != original
+    var exportAsk by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
+    var justImported by remember { mutableStateOf(false) }
 
-    fun save(bytes: ByteArray, done: String) {
+    fun save(bytes: ByteArray, done: String, label: String = "Modification de $rel", after: () -> Unit = {}) {
         saving = true
         scope.launch {
-            runCatching { repo.save(rel, bytes) }
-                .onSuccess { Toast.makeText(activity, done, Toast.LENGTH_SHORT).show() }
+            runCatching { repo.save(rel, bytes, label) }
+                .onSuccess { Toast.makeText(activity, done, Toast.LENGTH_SHORT).show(); after() }
                 .onFailure { msg = it.message ?: "Enregistrement impossible" }
             saving = false
+        }
+    }
+
+    /** Version enregistrée sur le routeur (copie du téléphone). */
+    fun current(): ByteArray = st?.let { repo.bytes(it, rel) } ?: text.toByteArray()
+
+    val saveAs = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument(PortalFiles.mimeOf(rel))) { uri ->
+        if (uri != null) scope.launch {
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PortalFiles.write(activity, uri, current()) } }
+                .onSuccess { Toast.makeText(activity, "${rel.substringAfterLast('/')} enregistré sur le téléphone ✓", Toast.LENGTH_SHORT).show() }
+                .onFailure { msg = it.message ?: "Export impossible" }
+        }
+    }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PortalFiles.displayName(activity, uri) to PortalFiles.read(activity, uri) } }
+                .onSuccess { pendingImport = it }.onFailure { msg = it.message ?: "Fichier illisible" }
+        }
+    }
+
+    /** Remet la version d'avant de cette page (celle d'avant le dernier enregistrement ou import). */
+    fun previous() {
+        if (!full) { guard.locked = true; return }
+        scope.launch {
+            val v = repo.versions(rel).firstOrNull()
+            if (v == null) msg = "Aucune version d'avant pour cette page : elle n'a pas encore été modifiée depuis l'application."
+            else save(v.second.readBytes(), "Version du ${date(v.first)} remise ✓", "Retour à la version d'avant de $rel") { justImported = false }
+        }
+    }
+
+    @Composable
+    fun FileActions() {
+        if (justImported) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp)).background(Brand.Green.copy(alpha = 0.1f)).padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Fichier importé sur le routeur ✓", color = Brand.Green, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton({ previous() }) { Text("Revenir à la version d'avant", color = Brand.Red) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ exportAsk = true }, Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) {
+                VIcon(Icons.DOWNLOAD, Brand.Indigo, size = 16.dp); Spacer(Modifier.width(4.dp)); Text("Exporter", maxLines = 1) }
+            OutlinedButton({ if (full) pick.launch(arrayOf("*/*")) else guard.locked = true }, Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) {
+                VIcon(Icons.CODE, Brand.Indigo, size = 16.dp); Spacer(Modifier.width(4.dp)); Text("Importer", maxLines = 1) }
+            OutlinedButton({ previous() }, Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) {
+                VIcon(Icons.UNDO, Brand.Red, size = 16.dp); Spacer(Modifier.width(4.dp)); Text("Avant", maxLines = 1, color = Brand.Red) }
         }
     }
 
@@ -581,11 +728,11 @@ fun PortalPageScreen(activity: Activity, nav: Nav, rel: String) {
                 if (tab == 0 && text.contains("\$(if error)")) Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(showError, { showError = it }); Spacer(Modifier.width(8.dp)); Text("Voir avec un message d'erreur", style = MaterialTheme.typography.bodySmall)
                 }
+                FileActions()
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ scope.launch { versions = repo.versions(rel) } }, Modifier.weight(1f)) { Text("Versions") }
-                    OutlinedButton({ text = original }, Modifier.weight(1f), enabled = changed) { Text("Annuler") }
+                    TextButton({ scope.launch { versions = repo.versions(rel) } }, Modifier.weight(1f)) { Text("Toutes les versions") }
+                    TextButton({ text = original }, Modifier.weight(1f), enabled = changed) { Text("Annuler mes changements") }
                 }
-                Spacer(Modifier.height(8.dp))
                 BigButton(if (changed) "Enregistrer sur le routeur" else "Aucune modification", enabled = changed || !full, loading = saving, icon = Icons.CHECK) {
                     if (!full) { guard.locked = true; return@BigButton }
                     val p = if (rel == "login.html") PortalDesign.loginProblems(text) else emptyList()
@@ -594,6 +741,8 @@ fun PortalPageScreen(activity: Activity, nav: Nav, rel: String) {
             }
         } else {
             Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+                FileActions()
+                Spacer(Modifier.height(10.dp))
                 val f = PortalCopy.safe(st.local, rel)
                 val bmp = remember(f, rev) { runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() }
                 Panel(Modifier.fillMaxWidth()) {
@@ -604,6 +753,31 @@ fun PortalPageScreen(activity: Activity, nav: Nav, rel: String) {
         }
     }
 
+    if (exportAsk) AlertDialog(
+        onDismissRequest = { exportAsk = false },
+        title = { Text("Exporter ${rel.substringAfterLast('/')}") },
+        text = { Text("La version enregistrée sur le routeur. Envoyez-la vers une autre application (WhatsApp, e-mail, Drive…) ou gardez-la sur le téléphone.") },
+        confirmButton = { TextButton({ exportAsk = false; PortalFiles.share(activity, current(), rel) }) { Text("Partager") } },
+        dismissButton = { TextButton({ exportAsk = false; saveAs.launch(rel.substringAfterLast('/')) }) { Text("Enregistrer sur le téléphone") } },
+    )
+    pendingImport?.let { (name, bytes) ->
+        val warn = if (rel == "login.html" && com.wifizone.mikhmon.advanced.Portal.isText(name)) PortalDesign.loginProblems(String(bytes)) else emptyList()
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Importer « $name » ?") },
+            text = {
+                Text("Il remplacera « $rel » sur le routeur (${Fmt.bytes(bytes.size.toLong())}). La page actuelle est gardée : le bouton « Avant » la remet." +
+                    if (warn.isEmpty()) "" else "\n\nAttention :\n" + warn.joinToString("\n") { "• $it" })
+            },
+            confirmButton = {
+                TextButton({
+                    pendingImport = null
+                    save(bytes, "« $name » importé sur le routeur ✓", "Import de $rel") { justImported = true; text = String(bytes) }
+                }) { Text("Importer", color = if (warn.isEmpty()) Brand.Indigo else Brand.Red) }
+            },
+            dismissButton = { TextButton({ pendingImport = null }) { Text("Annuler") } },
+        )
+    }
     if (problems.isNotEmpty()) AlertDialog(
         onDismissRequest = { problems = emptyList() },
         title = { Text("Attention : connexion en danger", color = Brand.Red) },

@@ -16,6 +16,13 @@ import com.wifizone.mikhmon.advanced.PortalDesign
 import com.wifizone.mikhmon.advanced.Profiles
 import com.wifizone.mikhmon.advanced.portals.PortalCatalog
 import com.wifizone.mikhmon.advanced.portals.PortalMode
+import com.wifizone.mikhmon.antennas.AntennaCatalog
+import com.wifizone.mikhmon.antennas.AntennaJs
+import com.wifizone.mikhmon.antennas.AntennaMode
+import com.wifizone.mikhmon.antennas.AntennaWifi
+import com.wifizone.mikhmon.ui.AntennaFlow
+import com.wifizone.mikhmon.ui.AntennaWebHolder
+import com.wifizone.mikhmon.ui.Antennas
 import com.wifizone.mikhmon.remote.RemoteAccess
 import com.wifizone.mikhmon.remote.RemotePlan
 import com.wifizone.mikhmon.testing.FakeRouterOs
@@ -340,6 +347,130 @@ class UiFlowTest {
         assertTrue("FTP refermé", f.ftpDisabled)
         assertEquals("kente", Services.advanced.infos.installed()?.first)
         open("avance", 5000, "38-avance-modele-installe")
+    }
+
+    /** Fausse antenne Wavlink (interface web) : page de connexion (mot de passe admin), puis assistant. */
+    private class FakeAntennaWeb : java.io.Closeable {
+        private val srv = java.net.ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))
+        val port get() = srv.localPort
+        private val login = "<html><head><title>WAVLINK</title><meta name=viewport content='width=device-width'></head><body style='font-family:sans-serif;padding:20px'>" +
+            "<h2>WAVLINK</h2><p>Login Password</p><input type='password' id='pwd' placeholder='Password'><br><br>" +
+            "<button type='button' onclick=\"if(document.getElementById('pwd').value=='admin'){location='/wizard.html'}\">Login</button></body></html>"
+        private val wizard = "<html><head><title>WAVLINK Setup Wizard</title><meta name=viewport content='width=device-width'></head><body style='font-family:sans-serif;padding:20px'>" +
+            "<h2>Setup Wizard</h2><div><label><input type='radio' name='mode' value='repeater'>Repeater Mode</label><br><label><input type='radio' name='mode' value='ap' checked>AP Mode</label><br>" +
+            "<label><input type='radio' name='mode' value='wisp'>WISP Mode</label></div><p>Wi-Fi Name (SSID)</p><input id='wifi_name' type='text'>" +
+            "<p>Wi-Fi Password</p><input id='wifi_pwd' type='password'><br><br><button>Apply</button></body></html>"
+        fun start(): FakeAntennaWeb {
+            kotlin.concurrent.thread(isDaemon = true) {
+                while (!srv.isClosed) {
+                    val c = runCatching { srv.accept() }.getOrNull() ?: break
+                    kotlin.concurrent.thread(isDaemon = true) {
+                        c.use {
+                            val r = c.getInputStream().bufferedReader()
+                            val first = r.readLine().orEmpty()
+                            while (true) { val l = r.readLine() ?: break; if (l.isEmpty()) break }
+                            val body = if (first.contains("/wizard")) wizard else login
+                            val bytes = body.toByteArray()
+                            c.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray() + bytes)
+                        }
+                    }
+                }
+            }
+            return this
+        }
+        override fun close() { runCatching { srv.close() } }
+    }
+
+    /**
+     * Configuration d'antenne : Wi-Fi alentour (simulés), réglage direct d'une antenne MikroTik par l'API, puis
+     * assistant dans l'interface web d'une Wavlink (connexion automatique avec « admin », remplissage des champs).
+     */
+    @Test fun antennaSetup() {
+        routerReady()
+        Services.account.seedForTests(account("lifetime"))
+        AntennaWifi.testScan = listOf(
+            AntennaWifi.Seen("COMFAST_3F2A_2G", "40:A5:EF:12:34:56", -47, 2437, false, AntennaCatalog.COMFAST),
+            AntennaWifi.Seen("MikroTik-4F2A1C", "D4:01:C3:4F:2A:1C", -52, 2462, false, AntennaCatalog.MIKROTIK),
+            AntennaWifi.Seen("WAVLINK-N", "02:11:22:33:44:55", -58, 2412, false, AntennaCatalog.WAVLINK),
+            AntennaWifi.Seen("Tenda_8A7C21", "C8:3A:35:8A:7C:21", -71, 5180, true, AntennaCatalog.TENDA),
+            AntennaWifi.Seen("Wifi Zone Ouaga", "02:AA:BB:CC:DD:EE", -40, 2437, true, null),
+            AntennaWifi.Seen("Orange-4G-B2F1", "02:12:34:56:78:9A", -80, 2412, true, null))
+        Antennas.flow.reset(); Antennas.flow.seen = null
+        open("antenne", 6000, "39-antennes-recherche")
+
+        // Antenne MikroTik (nouveau paquet Wi-Fi) : réglage direct.
+        val ant = FakeRouterOs(radios = "wifi").start()
+        try {
+            val link = AntennaWifi.Link(null, "MikroTik-4F2A1C", "127.0.0.1", "127.0.0.1", { java.net.Socket() }, httpPort = 1, apiPort = ant.port)
+            AntennaWifi.testLink = link
+            val f = Antennas.flow
+            f.reset(); f.brand = AntennaCatalog.MIKROTIK
+            runBlocking { Antennas.probe(link) }
+            assertTrue("antenne MikroTik reconnue par son API", f.found?.api == true)
+            f.ssid = "Wifi Zone Ouaga"; f.key = "motdepasse123"; f.mode = AntennaMode.AP; f.identity = "Antenne marché"; f.pass = "secret"
+            f.step = AntennaFlow.Step.CONFIG
+            open("antenne", 4000, "40-antenne-mikrotik-reglages")
+            val done = runBlocking { Antennas.applyMikrotik() }
+            Log.i("UiFlowTest", "Antenne MikroTik : $done")
+            val w = ant.wifi.single()
+            assertEquals("ap", w["configuration.mode"]); assertEquals("Wifi Zone Ouaga", w["configuration.ssid"]); assertEquals("motdepasse123", w["security.passphrase"])
+            assertEquals("Antenne marché", ant.identity)
+            f.done = done; f.step = AntennaFlow.Step.DONE
+            open("antenne", 3000, "41-antenne-mikrotik-reglee")
+        } finally { ant.close() }
+
+        // Wavlink : assistant dans son interface.
+        val web = FakeAntennaWeb().start()
+        try {
+            val link = AntennaWifi.Link(null, "WAVLINK-N", "127.0.0.1", "127.0.0.1", { java.net.Socket() }, httpPort = web.port, apiPort = 1)
+            AntennaWifi.testLink = link
+            val f = Antennas.flow
+            f.reset(); f.brand = AntennaCatalog.WAVLINK
+            runBlocking { Antennas.probe(link) }
+            assertEquals(AntennaCatalog.WAVLINK, f.found?.brand)
+            f.ssid = "Wifi Zone Ouaga"; f.key = "motdepasse123"; f.mode = AntennaMode.REPEATER; f.step = AntennaFlow.Step.CONFIG
+            val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("open", "antenne:web")
+            ActivityScenario.launch<MainActivity>(i).use { sc ->
+                until(40_000, "connexion automatique à la Wavlink (mot de passe d'usine)") { ui(sc) { AntennaWebHolder.web?.url.orEmpty().contains("wizard") } }
+                Thread.sleep(1500)
+                val wv = ui(sc) { AntennaWebHolder.web!! }
+                val r = js(sc, wv, AntennaJs.fill(f.ssid, f.key, f.mode, AntennaCatalog.WAVLINK))
+                Log.i("UiFlowTest", "Remplissage Wavlink : $r")
+                assertEquals("\"Wifi Zone Ouaga\"", js(sc, wv, "document.getElementById('wifi_name').value"))
+                assertEquals("\"motdepasse123\"", js(sc, wv, "document.getElementById('wifi_pwd').value"))
+                assertEquals("true", js(sc, wv, "document.querySelector('input[value=repeater]').checked"))
+                Thread.sleep(800)
+                shot("42-antenne-assistant")
+            }
+        } finally {
+            web.close(); AntennaWifi.testLink = null; AntennaWifi.testScan = null; Antennas.flow.reset()
+        }
+    }
+
+    /** Pages du portail : import d'un portail .zip (avec image), puis « Revenir à l'état d'avant » (seulement cette opération). */
+    @Test fun portalImportAndUndo() {
+        routerReady()
+        val f = fake!!
+        Services.advanced.resetRouter()
+        Services.account.seedForTests(account("lifetime"))
+        runBlocking { Services.advanced.load().getOrThrow() }
+        val bos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bos).use { z ->
+            fun add(n: String, b: ByteArray) { z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(b); z.closeEntry() }
+            add("mon-portail/login.html", PortalDesign.login(PortalDesign.Design("Portail importé")).toByteArray())
+            add("mon-portail/img/fond.png", ByteArray(2048) { 7 })
+        }
+        val files = com.wifizone.mikhmon.advanced.PortalCopy.unzip(bos.toByteArray())
+        runBlocking { Services.advanced.saveAll(files, "Import de « mon-portail.zip »") }
+        assertTrue(String(f.files["hotspot/login.html"]!!).contains("Portail importé"))
+        assertTrue(f.files.containsKey("hotspot/img/fond.png"))
+        open("avance:pages", 5000, "43-pages-import-export")
+        open("avance:page:login.html", 5000, "44-page-exporter-importer")
+        val undone = runBlocking { Services.advanced.undoLast() }
+        Log.i("UiFlowTest", "Annulation : $undone")
+        assertEquals(com.wifizone.mikhmon.testing.FakeRouterOs.DEFAULT_LOGIN, String(f.files["hotspot/login.html"]!!))
+        assertFalse("image ajoutée par l'import supprimée", f.files.containsKey("hotspot/img/fond.png"))
+        assertTrue(f.ftpDisabled)
     }
 
     /** Accès à vie : 3 routeurs au plus ; le 4e est refusé, un routeur retiré libère sa place au bout de 30 jours. */

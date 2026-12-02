@@ -124,6 +124,20 @@ class AdvancedTest {
         assertTrue(Profiles.restore(r, c.profiles()!!).isEmpty())
     }
 
+    @Test fun portalZipIsCleanedOnImport() {
+        val bos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bos).use { z ->
+            fun add(n: String, t: String) { z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(t.toByteArray()); z.closeEntry() }
+            add("mon-portail/login.html", "<html>login</html>"); add("mon-portail/img/logo.png", "png")
+            add("__MACOSX/mon-portail/._login.html", "x"); add("mon-portail/.DS_Store", "x"); add("mon-portail/../evil.html", "x")
+            z.putNextEntry(java.util.zip.ZipEntry("mon-portail/css/")); z.closeEntry()
+        }
+        val files = PortalCopy.unzip(bos.toByteArray())
+        assertEquals(setOf("login.html", "img/logo.png"), files.keys)
+        assertEquals("<html>login</html>", String(files.getValue("login.html")))
+        try { PortalCopy.unzip(bos.toByteArray(), maxFiles = 1); fail() } catch (e: PortalException) {}
+    }
+
     @Test fun readyMadeLoginPageKeepsWhatRouterOsNeeds() {
         val html = PortalDesign.login(PortalDesign.Design("Wifi Zone \$ Ouaga", phone = "+226 70 00 00 00",
             prices = listOf(PortalDesign.Price("1 jour", "500 F"), PortalDesign.Price("1 semaine", "2 500 F"))))
