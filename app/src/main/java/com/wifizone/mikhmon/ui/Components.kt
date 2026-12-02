@@ -209,7 +209,7 @@ object Fmt {
         else -> "$n o"
     }.replace('.', ',')
 
-    fun money(n: Long, cur: String = "F") = n.toString().reversed().chunked(3).joinToString(" ").reversed() + " " + cur
+    fun money(n: Long, cur: String = "F") = n.toString().reversed().chunked(3).joinToString(" ").reversed() + "\u00A0" + cur
 
     /** Durée RouterOS « 1d3h12m » → « 1 j 3 h ». */
     fun ros(d: String): String {

@@ -158,8 +158,8 @@ private fun TierBuy(t: Tier, p: Purchase, full: Boolean, guard: Guard, compact: 
     when {
         owned -> Pill("Débloqué ✓", Brand.Green, filled = true)
         price == null -> Text("Bientôt disponible", color = Brand.Muted, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-        !full -> BigButton("Débloquer — ${Fmt.money(price, "F")}", brush = tierBrush(t), icon = Icons.LOCK) { guard.locked = true }
-        else -> BuyArea(p, acc, t.item, "Modèles de portail — palier ${t.n} « ${t.label} »", "Débloquer les 10 modèles — ${Fmt.money(price, "F")}",
+        !full -> BigButton("Débloquer le palier — ${Fmt.money(price, "F")}", brush = tierBrush(t), icon = Icons.LOCK) { guard.locked = true }
+        else -> BuyArea(p, acc, t.item, "Modèles de portail — palier ${t.n} « ${t.label} »", "Débloquer le palier — ${Fmt.money(price, "F")}",
             brush = tierBrush(t), icon = Icons.CROWN)
     }
 }
@@ -253,7 +253,9 @@ fun PortalWebPreview(html: String, modifier: Modifier = Modifier) {
         },
         update = { w ->
             // Aperçu : aucun envoi du formulaire, aucun lien suivi.
-            val page = html.replace("</body>", "<script>document.addEventListener('submit',function(e){e.preventDefault()},true)</script></body>")
+            // Aperçu en français (le bouton EN reste là pour essayer l'anglais).
+            val page = html.replace("</body>", "<script>document.addEventListener('submit',function(e){e.preventDefault()},true);" +
+                "try{localStorage.removeItem('wz.lang')}catch(e){}if(window.lang)lang('fr')</script></body>")
             if (w.tag != page) { w.tag = page; w.loadDataWithBaseURL("file://${ctx.cacheDir.absolutePath}/", page, "text/html", "utf-8", null) }
         },
         modifier = modifier,

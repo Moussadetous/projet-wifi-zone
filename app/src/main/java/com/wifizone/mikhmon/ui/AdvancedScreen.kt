@@ -186,12 +186,12 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     VIcon(Icons.SLIDERS, Color.White, size = 30.dp)
                     Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Paramètres avancés", color = Color.White, fontWeight = FontWeight.Black, fontSize = 23.sp)
-                        Text("Votre portail Wi-Fi et vos profils, comme un pro", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (full) Pill("Accès à vie ✓", Color.White) else Pill("Lecture seule", Color.White)
+                    Text("Paramètres avancés", color = Color.White, fontWeight = FontWeight.Black, fontSize = 23.sp, modifier = Modifier.weight(1f))
                 }
+                Spacer(Modifier.height(4.dp))
+                Text("Votre portail Wi-Fi et vos profils, comme un pro", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(10.dp))
+                if (full) Pill("Accès à vie ✓", Color.White) else Pill("Lecture seule", Color.White)
             }
             Spacer(Modifier.height(12.dp))
             if (!full) LockBanner(activity)

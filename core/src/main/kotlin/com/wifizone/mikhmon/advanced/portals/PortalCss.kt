@@ -127,7 +127,7 @@ form.login{margin-top:20px;text-align:left}
         PlanStyle.CARDS -> """.pgrid{display:flex;flex-wrap:wrap;margin:-5px}
 .pc{position:relative;flex:1 1 40%;min-width:128px;margin:5px;padding:16px 10px 14px;border-radius:calc(var(--r) * .7);background:var(--field);border:1.5px solid var(--line);text-align:center}
 .pc .d{font-weight:800;font-size:14.5px}
-.pc .p{margin-top:3px;font-size:21px;font-weight:900;letter-spacing:-.01em;color:var(--accent)}
+.pc .p{margin-top:3px;font-size:21px;font-weight:900;letter-spacing:-.01em;color:var(--accent);white-space:nowrap}
 .pc .s{margin-top:3px;font-size:11.5px;font-weight:600;color:var(--muted)}
 .pc.hot{border-color:var(--accent);box-shadow:0 14px 28px -18px var(--glow)}
 .pc .tag{position:absolute;top:-9px;left:50%;transform:translateX(-50%)}"""
@@ -232,7 +232,7 @@ form.login{margin-top:20px;text-align:left}
 .carousel::-webkit-scrollbar{display:none}
 .carousel .pc{position:relative;flex:0 0 150px;margin-right:10px;padding:18px 12px 16px;border-radius:calc(var(--r) * .8);background:var(--surface);color:var(--text);border:1px solid var(--line);text-align:center;scroll-snap-align:start;box-shadow:var(--shadow)}
 .carousel .pc .d{font-weight:800;font-size:15px}
-.carousel .pc .p{margin-top:4px;font-size:22px;font-weight:900;color:var(--accent)}
+.carousel .pc .p{margin-top:4px;font-size:22px;font-weight:900;color:var(--accent);white-space:nowrap}
 .carousel .pc .s{margin-top:4px;font-size:11.5px;color:var(--muted);font-weight:600}
 .carousel .pc .tag{position:absolute;top:-9px;left:50%;transform:translateX(-50%)}
 .carousel .pc.hot{border-color:var(--accent)}"""
