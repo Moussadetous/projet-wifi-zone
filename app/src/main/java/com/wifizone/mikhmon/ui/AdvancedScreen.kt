@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,6 +62,7 @@ import com.wifizone.mikhmon.Services
 import com.wifizone.mikhmon.account.RouterLicence
 import com.wifizone.mikhmon.advanced.PortalCopy
 import com.wifizone.mikhmon.advanced.PortalDesign
+import com.wifizone.mikhmon.advanced.portals.PortalCatalog
 import com.wifizone.mikhmon.advanced.Profiles
 import com.wifizone.mikhmon.router.Profile
 import com.wifizone.mikhmon.tickets.gfx.Icons
@@ -70,7 +73,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Noms parlants des pages du portail captif de RouterOS. */
-private val PAGE_NAMES = mapOf(
+internal val PAGE_NAMES = mapOf(
     "login.html" to "Page de connexion", "status.html" to "Page « Connecté » (état)", "logout.html" to "Page de déconnexion",
     "alogin.html" to "Connexion réussie", "error.html" to "Page d'erreur", "rlogin.html" to "Redirection vers la connexion",
     "redirect.html" to "Redirection", "radvert.html" to "Publicité", "flogin.html" to "Échec de connexion",
@@ -78,13 +81,13 @@ private val PAGE_NAMES = mapOf(
     "md5.js" to "Script de chiffrement (ne pas modifier)",
 )
 
-private fun pageName(rel: String) = PAGE_NAMES[rel] ?: rel.substringAfterLast('/')
+internal fun pageName(rel: String) = PAGE_NAMES[rel] ?: rel.substringAfterLast('/')
 
-private fun date(t: Long) = SimpleDateFormat("dd/MM/yyyy 'à' HH:mm", Locale.FRANCE).format(Date(t))
+internal fun date(t: Long) = SimpleDateFormat("dd/MM/yyyy 'à' HH:mm", Locale.FRANCE).format(Date(t))
 
 /** Les modifications sont réservées à l'accès à vie (sur un routeur autorisé). */
 @Composable
-private fun rememberFull(): Boolean {
+fun rememberFullAccess(): Boolean {
     val acc by Services.account.account.collectAsState()
     val refused by RouterLicence.refused.collectAsState()
     return acc?.status == "lifetime" && refused == null
@@ -94,7 +97,7 @@ private fun rememberFull(): Boolean {
 class Guard { var locked by mutableStateOf(false) }
 
 @Composable
-private fun LockedDialog(activity: Activity, g: Guard) {
+fun LockedDialog(activity: Activity, g: Guard) {
     if (!g.locked) return
     val acc by Services.account.account.collectAsState()
     val scope = rememberCoroutineScope()
@@ -139,26 +142,42 @@ private fun LockBanner(activity: Activity) {
     PurchaseDialogs(p)
 }
 
-// ====================================================================== onglet « Avancé »
+// ====================================================================== onglet « Avancé » : accueil en tuiles
+@Composable
+private fun Tile(title: String, sub: String, icon: com.wifizone.mikhmon.tickets.gfx.Icon, brush: androidx.compose.ui.graphics.Brush,
+                 modifier: Modifier = Modifier, danger: Boolean = false, onClick: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(22.dp)).background(if (danger) Brand.Red.copy(alpha = 0.06f) else Color.White)
+        .then(if (danger) Modifier.border(1.5.dp, Brand.Red.copy(alpha = 0.45f), RoundedCornerShape(22.dp)) else Modifier)
+        .clickable(onClick = onClick).padding(16.dp)) {
+        IconBadge(icon, Brand.Indigo, 46.dp, brush)
+        Spacer(Modifier.height(14.dp))
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (danger) Brand.Red else Brand.Ink, maxLines = 1)
+        Text(sub, color = Brand.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, minLines = 2)
+    }
+}
+
 @Composable
 fun AdvancedScreen(activity: Activity, nav: Nav) {
     val repo = Services.advanced
-    val full = rememberFull()
-    val guard = remember { Guard() }
-    fun act(f: () -> Unit) { if (full) f() else guard.locked = true }
-    val scope = rememberCoroutineScope()
-    val portal by repo.portal.collectAsState()
-    val constat by repo.constat.collectAsState()
+    val full = rememberFullAccess()
     val rev by repo.revision.collectAsState()
-    var loading by remember { mutableStateOf(false) }
     val profiles by polling(60_000, rev) { Services.router.profiles() }
-    val users by polling(60_000, rev) { Services.router.users() }
-    var busy by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val portal by repo.portal.collectAsState()
+    /** Modèle installé : (vignette, nom, détail). */
+    val installed = remember(rev) {
+        repo.infos.installed()?.let { (id, at) ->
+            val spec = PortalCatalog.find(id)
+            when {
+                spec != null -> Triple(id, spec.name, "Palier ${spec.tier.n} · ${spec.tier.label} · installé le ${date(at)}")
+                id == "classique" -> Triple(id, "Classique", "Modèle offert · installé le ${date(at)}")
+                else -> null
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         repo.constatInfo()
-        if (repo.portal.value?.isSuccess != true) { loading = true; repo.load(); loading = false }
+        if (repo.portal.value?.isSuccess != true) repo.load()
     }
 
     LazyColumnScreen {
@@ -169,85 +188,184 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Paramètres avancés", color = Color.White, fontWeight = FontWeight.Black, fontSize = 23.sp)
-                        Text("Portail captif, profils de tickets, retour à l'état d'origine", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+                        Text("Votre portail Wi-Fi et vos profils, comme un pro", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
                     }
+                    if (full) Pill("Accès à vie ✓", Color.White) else Pill("Lecture seule", Color.White)
                 }
-                Spacer(Modifier.height(10.dp))
-                if (full) Pill("Accès à vie ✓", Color.White, filled = false) else Pill("Lecture seule", Color.White)
             }
             Spacer(Modifier.height(12.dp))
             if (!full) LockBanner(activity)
         }
-
-        // -------------------------------------------------------------- portail captif
+        // Portail actuel
         item {
-            SectionTitle("Portail captif", action = if (loading) null else "Relire", onAction = { scope.launch { loading = true; repo.load(); loading = false } })
-            Panel(Modifier.fillMaxWidth()) {
-                Text("La page que vos clients voient avant de se connecter au Wi-Fi. Modifiez-la ici, voyez le résultat tout de suite : " +
-                    "l'ancienne version est gardée sur ce téléphone.", color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(12.dp))
-                BigButton("Portail tout prêt", brush = Brand.Premium, icon = Icons.SPARKLE) { nav.open(Overlay.PortalReady) }
-                Spacer(Modifier.height(12.dp))
-                val st = portal
-                when {
-                    loading && st == null -> Loading()
-                    st == null -> {}
-                    st.isFailure -> ErrorNote("Pages du portail illisibles : ${st.exceptionOrNull()?.message}")
-                    else -> {
-                        val p = st.getOrThrow()
-                        Text("Dossier « ${p.dir} » · ${p.files.count { !it.dir }} fichiers", style = MaterialTheme.typography.labelMedium, color = Brand.Muted)
-                        p.warning?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Brand.Orange, style = MaterialTheme.typography.bodySmall) }
-                        val order = PAGE_NAMES.keys.toList()
-                        val pages = p.files.filter { !it.dir }.sortedWith(compareBy({ order.indexOf(it.rel).let { i -> if (i < 0) 100 else i } }, { it.rel.contains('/') }, { it.rel }))
-                        pages.forEach { f ->
-                            Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(Brand.Bg)
-                                .clickable { nav.open(Overlay.PortalPage(f.rel)) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconBadge(if (f.rel.endsWith(".html")) Icons.GLOBE else if (com.wifizone.mikhmon.advanced.Portal.isText(f.rel)) Icons.CODE else Icons.GRID,
-                                    if (f.rel == "login.html") Brand.Indigo else Brand.Muted, 34.dp)
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(pageName(f.rel), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text("${f.rel} · ${Fmt.bytes(f.size)}", color = Brand.Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
-                                Text("›", color = Brand.Muted, fontSize = 22.sp)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White).clickable { nav.open(Overlay.PortalGallery) }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (installed != null) PortalThumb(installed.first, Modifier.width(70.dp).aspectRatio(0.62f))
+                else Box(Modifier.width(70.dp).aspectRatio(0.62f).clip(RoundedCornerShape(16.dp)).background(Brand.Bg), contentAlignment = Alignment.Center) {
+                    VIcon(Icons.GLOBE, Brand.Muted, size = 26.dp)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("PORTAIL ACTUEL", color = Brand.Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text(installed?.second ?: "Page d'origine du routeur", fontWeight = FontWeight.Black, fontSize = 18.sp)
+                    Text(installed?.third
+                        ?: when {
+                            portal == null -> "Lecture des pages du routeur…"
+                            portal?.isFailure == true -> "Pages illisibles pour le moment"
+                            else -> "${portal?.getOrNull()?.files?.count { !it.dir } ?: 0} fichiers dans « ${portal?.getOrNull()?.dir} »"
+                        }, color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Changer de modèle ›", color = Brand.Indigo, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        // Tuiles
+        item {
+            Tile("Modèles de portail", "50 modèles pros, 5 paliers, avec vos tarifs et votre nom", Icons.SPARKLE, Brand.Premium,
+                Modifier.fillMaxWidth()) { nav.open(Overlay.PortalGallery) }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Tile("Mes informations", "Nom, téléphone, infos à afficher", Icons.PHONE,
+                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF2563EB))), Modifier.weight(1f)) { nav.open(Overlay.PortalInfo) }
+                Tile("Profils de tickets", profiles?.getOrNull()?.let { "${it.size} profils · prix, durée, débit" } ?: "Prix, durée, débit", Icons.TICKET,
+                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF0D9488))), Modifier.weight(1f)) { nav.open(Overlay.Profiles) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Tile("Pages du portail", "Code HTML et versions (experts)", Icons.CODE,
+                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF1E293B))), Modifier.weight(1f)) { nav.open(Overlay.PortalPages) }
+                Tile("Zone danger", "Supprimer, revenir au premier constat", Icons.UNDO,
+                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Brand.Red, Color(0xFF991B1B))), Modifier.weight(1f), danger = true) { nav.open(Overlay.Danger) }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+// ====================================================================== pages du portail (éditeur)
+@Composable
+fun PortalPagesScreen(activity: Activity, nav: Nav) {
+    val repo = Services.advanced
+    val scope = rememberCoroutineScope()
+    val portal by repo.portal.collectAsState()
+    var loading by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (repo.portal.value?.isSuccess != true) { loading = true; repo.load(); loading = false } }
+    Column(Modifier.fillMaxSize().background(Brand.Bg)) {
+        BackHeader("Pages du portail", { nav.back() }, "Le code de vos pages, pour les experts")
+        androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 4.dp, 16.dp, 24.dp)) {
+            item {
+                Panel(Modifier.fillMaxWidth()) {
+                    Text("Chaque enregistrement garde l'ancienne version sur ce téléphone (« Versions »). Pour changer de style sans code, utilisez les modèles.",
+                        color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.OutlinedButton({ scope.launch { loading = true; repo.load(); loading = false } }, enabled = !loading,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text(if (loading) "Lecture…" else "Relire depuis le routeur") }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            val st = portal
+            when {
+                st == null -> item { Loading() }
+                st.isFailure -> item { ErrorNote("Pages du portail illisibles : ${st.exceptionOrNull()?.message}") }
+                else -> {
+                    val p = st.getOrThrow()
+                    item { Text("Dossier « ${p.dir} » · ${p.files.count { !it.dir }} fichiers", style = MaterialTheme.typography.labelMedium, color = Brand.Muted) }
+                    p.warning?.let { w -> item { Text(w, color = Brand.Orange, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) } }
+                    val order = PAGE_NAMES.keys.toList()
+                    val pages = p.files.filter { !it.dir }.sortedWith(compareBy({ order.indexOf(it.rel).let { i -> if (i < 0) 100 else i } }, { it.rel.contains('/') }, { it.rel }))
+                    items(pages.size) { i ->
+                        val f = pages[i]
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color.White)
+                            .clickable { nav.open(Overlay.PortalPage(f.rel)) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(if (f.rel.endsWith(".html")) Icons.GLOBE else if (com.wifizone.mikhmon.advanced.Portal.isText(f.rel)) Icons.CODE else Icons.GRID,
+                                if (f.rel == "login.html") Brand.Indigo else Brand.Muted, 36.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(pageName(f.rel), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("${f.rel} · ${Fmt.bytes(f.size)}", color = Brand.Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
+                            Text("›", color = Brand.Muted, fontSize = 22.sp)
                         }
                     }
                 }
             }
         }
+    }
+}
 
-        // -------------------------------------------------------------- profils
-        item {
-            SectionTitle("Profils de tickets")
+// ====================================================================== profils
+@Composable
+fun ProfilesScreen(activity: Activity, nav: Nav) {
+    val full = rememberFullAccess()
+    val guard = remember { Guard() }
+    val rev by Services.advanced.revision.collectAsState()
+    val profiles by polling(60_000, rev) { Services.router.profiles() }
+    val users by polling(60_000, rev) { Services.router.users() }
+    Column(Modifier.fillMaxSize().background(Brand.Bg)) {
+        BackHeader("Profils de tickets", { nav.back() }, "Prix, durée et débit de chaque ticket")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Panel(Modifier.fillMaxWidth()) {
-                Text("Prix, durée et débit de chaque type de ticket (comme dans Mikhmon).", color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(10.dp))
                 val list = profiles?.getOrNull()
                 val count = users?.getOrNull()?.groupingBy { it.profile }?.eachCount().orEmpty()
                 if (list == null) { if (profiles?.isFailure == true) ErrorNote("Profils illisibles : ${profiles?.exceptionOrNull()?.message}") else Loading() }
-                else list.forEach { p -> ProfileRow(p, count[p.name] ?: 0) }
-                Spacer(Modifier.height(12.dp))
-                BigButton("Nouveau profil", icon = Icons.TICKET) { act { nav.open(Overlay.NewProfile) } }
+                else list.forEach { p ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { ProfileRow(p, count[p.name] ?: 0) }
+                        if (p.name != "default") Box(Modifier.size(40.dp).clip(CircleShape).clickable { if (full) nav.advDialog = "supprimer:${p.name}" else guard.locked = true },
+                            contentAlignment = Alignment.Center) { VIcon(Icons.TRASH, Brand.Red.copy(alpha = 0.8f), size = 18.dp) }
+                    }
+                }
             }
+            Text("Supprimer un profil est une action de la zone danger : une confirmation vous est demandée.", color = Brand.Muted,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
         }
+        Column(Modifier.padding(16.dp)) { BigButton("Nouveau profil", icon = Icons.TICKET) { if (full) nav.open(Overlay.NewProfile) else guard.locked = true } }
+    }
+    DangerDialogs(activity, nav, users?.getOrNull())
+    LockedDialog(activity, guard)
+}
 
-        // -------------------------------------------------------------- zone danger
-        item {
-            SectionTitle("Zone danger")
+// ====================================================================== zone danger
+@Composable
+fun DangerScreen(activity: Activity, nav: Nav) {
+    val repo = Services.advanced
+    val full = rememberFullAccess()
+    val guard = remember { Guard() }
+    val constat by repo.constat.collectAsState()
+    val rev by repo.revision.collectAsState()
+    val profiles by polling(60_000, rev) { Services.router.profiles() }
+    val users by polling(60_000, rev) { Services.router.users() }
+    LaunchedEffect(Unit) { repo.constatInfo() }
+    fun act(f: () -> Unit) { if (full) f() else guard.locked = true }
+    Column(Modifier.fillMaxSize().background(Brand.Bg)) {
+        BackHeader("Zone danger", { nav.back() }, "Actions irréversibles sur le routeur")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Brand.Red.copy(alpha = 0.05f))
                 .border(1.5.dp, Brand.Red.copy(alpha = 0.55f), RoundedCornerShape(22.dp)).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("⚠", fontSize = 20.sp, color = Brand.Red)
+                    VIcon(Icons.UNDO, Brand.Red, size = 22.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Actions irréversibles sur le routeur", color = Brand.Red, fontWeight = FontWeight.Bold)
+                    Text("Revenir à l'état du premier constat", fontWeight = FontWeight.Bold)
                 }
-                Spacer(Modifier.height(6.dp))
-                Text("Supprimer un profil peut empêcher les tickets de ce profil de fonctionner. Lisez bien avant de confirmer.",
-                    color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(4.dp))
+                val c = constat
+                Text(
+                    if (c == null) "Le premier constat est pris à la première ouverture de l'onglet Avancé (routeur joignable)."
+                    else "Constat du ${date(c.at)}${if (c.router.isNotBlank()) " sur « ${c.router} »" else ""} : " +
+                        "${if (c.portalOk) "${c.files.count { !it.dir }} fichiers du portail" else "portail non lu"}, ${c.profiles} profils. " +
+                        "Tout ce qui a changé depuis sera remis comme à ce moment-là.",
+                    color = Brand.Muted, style = MaterialTheme.typography.bodySmall,
+                )
                 Spacer(Modifier.height(10.dp))
+                BigButton("Revenir au premier constat", brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Brand.Red, Color(0xFFB91C1C))),
+                    enabled = c != null, icon = Icons.UNDO) { act { nav.advDialog = "constat" } }
+            }
+            SectionTitle("Supprimer un profil")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White).padding(12.dp)) {
                 val list = profiles?.getOrNull().orEmpty().filter { it.name != "default" }
                 val count = users?.getOrNull()?.groupingBy { it.profile }?.eachCount().orEmpty()
+                if (profiles == null) Loading()
                 list.forEach { p ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -259,36 +377,26 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Brand.Red.copy(alpha = 0.25f)))
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    VIcon(Icons.UNDO, Brand.Red, size = 22.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Revenir à l'état du premier constat", fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(4.dp))
-                val c = constat
-                Text(
-                    if (c == null) "Le premier constat est pris à la première ouverture de cet écran (routeur joignable)."
-                    else "Constat du ${date(c.at)}${if (c.router.isNotBlank()) " sur « ${c.router} »" else ""} : " +
-                        "${if (c.portalOk) "${c.files.count { !it.dir }} fichiers du portail" else "portail non lu"}, ${c.profiles} profils. " +
-                        "Tout ce qui a changé depuis sera remis comme à ce moment-là.",
-                    color = Brand.Muted, style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(10.dp))
-                BigButton("Revenir au premier constat", brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Brand.Red, Color(0xFFB91C1C))),
-                    enabled = c != null, loading = busy == "constat", icon = Icons.UNDO) { act { nav.advDialog = "constat" } }
             }
             Spacer(Modifier.height(24.dp))
         }
     }
+    DangerDialogs(activity, nav, users?.getOrNull())
+    LockedDialog(activity, guard)
+}
 
-    // Confirmations de la zone danger.
+/** Confirmations de la zone danger (suppression d'un profil, retour au premier constat). */
+@Composable
+private fun DangerDialogs(activity: Activity, nav: Nav, users: List<com.wifizone.mikhmon.router.HsUser>?) {
+    val repo = Services.advanced
+    val scope = rememberCoroutineScope()
+    val constat by repo.constat.collectAsState()
+    var busy by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<Pair<String, String>?>(null) }
     val dlg = nav.advDialog
     if (dlg != null && dlg.startsWith("supprimer:")) {
         val name = dlg.removePrefix("supprimer:")
-        val n = users?.getOrNull()?.count { it.profile == name } ?: 0
+        val n = users?.count { it.profile == name } ?: 0
         DangerDialog(
             title = "Supprimer le profil « $name » ?",
             text = "Le profil et son contrôle d'expiration (Mikhmon) seront supprimés du routeur." +
@@ -325,7 +433,10 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
             busy = "constat"
             scope.launch {
                 runCatching { repo.restoreConstat(portalToo && constat?.portalOk == true, profilesToo) }
-                    .onSuccess { result = "Routeur remis comme au premier constat" to (it.ifEmpty { listOf("Rien n'avait changé.") }.joinToString("\n") { "• $it" }) }
+                    .onSuccess {
+                        if (portalToo) repo.infos.clearInstalled()
+                        result = "Routeur remis comme au premier constat" to (it.ifEmpty { listOf("Rien n'avait changé.") }.joinToString("\n") { "• $it" })
+                    }
                     .onFailure { result = "Retour impossible" to (it.message ?: "Erreur") }
                 busy = null; nav.advDialog = null
             }
@@ -335,7 +446,6 @@ fun AdvancedScreen(activity: Activity, nav: Nav) {
         AlertDialog(onDismissRequest = { result = null }, title = { Text(t) }, text = { Text(m) },
             confirmButton = { TextButton({ result = null }) { Text("OK") } })
     }
-    LockedDialog(activity, guard)
 }
 
 @Composable
@@ -425,7 +535,7 @@ private fun previewOf(html: String, error: Boolean): String {
 @Composable
 fun PortalPageScreen(activity: Activity, nav: Nav, rel: String) {
     val repo = Services.advanced
-    val full = rememberFull()
+    val full = rememberFullAccess()
     val guard = remember { Guard() }
     val scope = rememberCoroutineScope()
     val st = repo.portal.collectAsState().value?.getOrNull()
@@ -452,7 +562,7 @@ fun PortalPageScreen(activity: Activity, nav: Nav, rel: String) {
     }
 
     Column(Modifier.fillMaxSize().background(Brand.Bg)) {
-        BackHeader(pageName(rel), { nav.overlay = null }, "${st?.dir ?: "hotspot"}/$rel")
+        BackHeader(pageName(rel), { nav.back() }, "${st?.dir ?: "hotspot"}/$rel")
         if (st == null) { Loading(); return@Column }
         if (isText) {
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -531,17 +641,18 @@ fun PortalPageScreen(activity: Activity, nav: Nav, rel: String) {
 @Composable
 fun PortalReadyScreen(activity: Activity, nav: Nav) {
     val repo = Services.advanced
-    val full = rememberFull()
+    val full = rememberFullAccess()
     val guard = remember { Guard() }
     val scope = rememberCoroutineScope()
     val st = repo.portal.collectAsState().value?.getOrNull()
     val settings = remember { Services.settings.load() }
     val cur = settings?.currency?.ifBlank { null } ?: "F"
-    var name by remember { mutableStateOf(settings?.hotspotName?.ifBlank { null } ?: "Wi-Fi Zone") }
-    var message by remember { mutableStateOf("Entrez le code de votre ticket pour vous connecter.") }
+    val infos = remember { Services.advanced.infos.load() }
+    var name by remember { mutableStateOf(infos.network) }
+    var message by remember { mutableStateOf(infos.message.ifBlank { "Entrez le code de votre ticket pour vous connecter." }) }
     var theme by remember { mutableStateOf(PortalDesign.Theme.INDIGO) }
-    var phone by remember { mutableStateOf("") }
-    var codeOnly by remember { mutableStateOf(true) }
+    var phone by remember { mutableStateOf(infos.phone) }
+    var codeOnly by remember { mutableStateOf(infos.mode != com.wifizone.mikhmon.advanced.portals.PortalMode.USER_PASS) }
     var showPrices by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -553,7 +664,7 @@ fun PortalReadyScreen(activity: Activity, nav: Nav) {
     val html = PortalDesign.login(design)
 
     Column(Modifier.fillMaxSize().background(Brand.Bg).verticalScroll(rememberScrollState())) {
-        BackHeader("Portail tout prêt", { nav.overlay = null }, "Votre page de connexion, sans écrire de code")
+        BackHeader("Portail tout prêt", { nav.back() }, "Votre page de connexion, sans écrire de code")
         Column(Modifier.padding(horizontal = 16.dp)) {
             Box(Modifier.fillMaxWidth().height(430.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, Brand.Line, RoundedCornerShape(22.dp))) {
                 HtmlPreview(previewOf(html, false), st?.local ?: activity.cacheDir, Modifier.fillMaxSize())
@@ -608,8 +719,8 @@ fun PortalReadyScreen(activity: Activity, nav: Nav) {
             TextButton({
                 confirm = false; saving = true
                 scope.launch {
-                    runCatching { repo.save("login.html", html.toByteArray()) }
-                        .onSuccess { Toast.makeText(activity, "Portail installé sur le routeur ✓", Toast.LENGTH_LONG).show(); nav.overlay = null }
+                    runCatching { repo.save("login.html", html.toByteArray()); repo.infos.markInstalled("classique") }
+                        .onSuccess { Toast.makeText(activity, "Portail installé sur le routeur ✓", Toast.LENGTH_LONG).show(); nav.back() }
                         .onFailure { msg = it.message ?: "Installation impossible" }
                     saving = false
                 }
@@ -624,7 +735,7 @@ fun PortalReadyScreen(activity: Activity, nav: Nav) {
 // ====================================================================== nouveau profil
 @Composable
 fun NewProfileScreen(activity: Activity, nav: Nav) {
-    val full = rememberFull()
+    val full = rememberFullAccess()
     val guard = remember { Guard() }
     val scope = rememberCoroutineScope()
     val cur = Services.settings.load()?.currency?.ifBlank { null } ?: "F"
@@ -644,7 +755,7 @@ fun NewProfileScreen(activity: Activity, nav: Nav) {
         if (!Profiles.validRate(rate)) add("Débit : par exemple 2M/5M (envoi/réception), ou vide pour illimité.")
     }
     Column(Modifier.fillMaxSize().background(Brand.Bg).verticalScroll(rememberScrollState())) {
-        BackHeader("Nouveau profil", { nav.overlay = null }, "Un type de ticket : prix, durée, débit")
+        BackHeader("Nouveau profil", { nav.back() }, "Un type de ticket : prix, durée, débit")
         Column(Modifier.padding(horizontal = 16.dp)) {
             Panel(Modifier.fillMaxWidth()) {
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("Nom du profil (ex. 1jour, 3heures)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -699,7 +810,7 @@ fun NewProfileScreen(activity: Activity, nav: Nav) {
                 scope.launch {
                     val p = Profiles.NewProfile(name, price.toLongOrNull() ?: 0, sell.toLongOrNull() ?: price.toLongOrNull() ?: 0, validity, rate, shared, expiry, lock)
                     runCatching { Services.advanced.createProfile(p) }
-                        .onSuccess { Toast.makeText(activity, "Profil « ${p.cleanName} » créé ✓", Toast.LENGTH_SHORT).show(); nav.overlay = null }
+                        .onSuccess { Toast.makeText(activity, "Profil « ${p.cleanName} » créé ✓", Toast.LENGTH_SHORT).show(); nav.back() }
                         .onFailure { msg = it.message ?: "Création impossible" }
                     saving = false
                 }

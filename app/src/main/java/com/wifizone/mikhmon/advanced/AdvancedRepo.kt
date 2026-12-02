@@ -4,6 +4,13 @@ import android.content.Context
 import com.wifizone.mikhmon.RouterOs
 import com.wifizone.mikhmon.Services
 import com.wifizone.mikhmon.account.RouterSlots
+import com.wifizone.mikhmon.advanced.portals.ModeDetector
+import com.wifizone.mikhmon.advanced.portals.Plans
+import com.wifizone.mikhmon.advanced.portals.PortalCatalog
+import com.wifizone.mikhmon.advanced.portals.PortalData
+import com.wifizone.mikhmon.advanced.portals.ProfileIn
+import com.wifizone.mikhmon.advanced.portals.Spec
+import com.wifizone.mikhmon.router.Profile
 import com.wifizone.mikhmon.remote.BackToHome
 import com.wifizone.mikhmon.remote.RemoteAccess
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +129,56 @@ class AdvancedRepo(private val ctx: Context) {
         }
         withContext(Dispatchers.IO) { cur.parentFile?.mkdirs(); cur.writeBytes(bytes) }
         revision.value++
+    }
+
+    /** Enregistre plusieurs pages d'un coup (un seul accès FTP) ; les anciennes versions sont gardées. */
+    suspend fun saveAll(files: Map<String, ByteArray>) = lock.withLock {
+        val p = _portal.value?.getOrNull() ?: throw PortalException("Pages du portail non chargées : ouvrez l'onglet Avancé sur le Wi-Fi du routeur, puis réessayez.")
+        ensureConstat(p)
+        val now = System.currentTimeMillis()
+        withContext(Dispatchers.IO) {
+            for (rel in files.keys) {
+                val cur = PortalCopy.safe(p.local, rel)
+                if (!cur.isFile) continue
+                val vd = versionsDir(rel).apply { mkdirs() }
+                cur.copyTo(File(vd, now.toString()), overwrite = true)
+                (vd.listFiles() ?: emptyArray()).sortedByDescending { it.name }.drop(15).forEach { it.delete() }
+            }
+        }
+        portalOp { r, f ->
+            for ((rel, bytes) in files) {
+                if (f != null) f.store("${p.dir}/$rel", bytes)
+                else if (!Portal.writeApi(r, "${p.dir}/$rel", bytes)) throw PortalException("« $rel » est trop grand pour être écrit sans FTP.")
+            }
+        }
+        withContext(Dispatchers.IO) { for ((rel, bytes) in files) PortalCopy.safe(p.local, rel).apply { parentFile?.mkdirs(); writeBytes(bytes) } }
+        revision.value++
+    }
+
+    // ------------------------------------------------------------------ modèles de portail
+    val infos by lazy { PortalInfoStore(ctx) }
+
+    /** Ce qui sera placé dans les modèles : informations du gérant, tarifs des profils, mode de connexion compris. */
+    data class Prepared(val data: PortalData, val detection: ModeDetector.Detection, val profiles: List<Profile>)
+
+    suspend fun prepare(): Prepared {
+        val i = infos.load()
+        val profiles = runCatching { Services.router.profiles() }.getOrDefault(emptyList())
+        val cur = Services.settings.load()?.currency?.ifBlank { null } ?: "F"
+        val plans = Plans.from(profiles.filter { it.name !in i.hidden }.map { ProfileIn(it.name, it.price, it.validity, it.rateLimit, it.sharedUsers) }, cur)
+        val tickets = runCatching { Services.router.users() }.getOrDefault(emptyList()).map { it.name to it.password }
+        val html = _portal.value?.getOrNull()?.let { text(it, "login.html") }
+        val det = ModeDetector.detect(html, tickets)
+        return Prepared(PortalData(i.network, i.message, i.phone, i.info, i.mode ?: det.mode, if (i.showPlans) plans else emptyList()), det, profiles)
+    }
+
+    /** Installe toutes les pages d'un modèle sur le routeur. Renvoie les fichiers écrits. */
+    suspend fun install(spec: Spec, data: PortalData, dial: String): List<String> {
+        if (_portal.value?.isSuccess != true) load().getOrThrow()
+        val files = PortalCatalog.render(spec, data, dial)
+        saveAll(files.mapValues { it.value.toByteArray() })
+        infos.markInstalled(spec.id)
+        return files.keys.toList()
     }
 
     suspend fun createProfile(p: Profiles.NewProfile) {

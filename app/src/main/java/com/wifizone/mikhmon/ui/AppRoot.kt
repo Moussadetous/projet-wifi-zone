@@ -82,19 +82,32 @@ sealed interface Overlay {
     data class PortalPage(val rel: String) : Overlay
     object PortalReady : Overlay
     object NewProfile : Overlay
+    /** Modèles de portail (paliers), un modèle, mes informations, pages, profils, zone danger. */
+    object PortalGallery : Overlay
+    data class PortalTemplate(val id: String) : Overlay
+    object PortalInfo : Overlay
+    object PortalPages : Overlay
+    object Profiles : Overlay
+    object Danger : Overlay
 }
 
 class Nav {
     var tab by mutableStateOf(Tab.HOME)
-    var overlay by mutableStateOf<Overlay?>(null)
+    private var current by mutableStateOf<Overlay?>(null)
+    /** Écrans ouverts les uns sur les autres (retour : on revient au précédent). */
+    private val stack = ArrayList<Overlay>()
+    /** Écran posé par-dessus les onglets ; null ferme tout. */
+    var overlay: Overlay?
+        get() = current
+        set(v) { if (v == null) stack.clear(); current = v }
     var mikhmonPath by mutableStateOf<String?>(null)
     /** Confirmation ouverte dans la zone danger de l'onglet Avancé (« supprimer:<profil> », « constat »). */
     var advDialog by mutableStateOf<String?>(null)
     /** Navigateur de Mikhmon gardé ouvert : on retrouve la même page en revenant de l'impression. */
     val web = WebHolder()
-    fun open(o: Overlay) { overlay = o }
+    fun open(o: Overlay) { current?.let { if (it != o) stack.add(it) }; current = o }
     fun back(): Boolean {
-        if (overlay != null) { overlay = null; return true }
+        if (current != null) { current = if (stack.isEmpty()) null else stack.removeAt(stack.size - 1); return true }
         if (tab != Tab.HOME) { tab = Tab.HOME; return true }
         return false
     }
@@ -175,6 +188,11 @@ fun AppRoot(activity: Activity) {
             "accueil" -> nav.tab = Tab.HOME
             "avance" -> nav.tab = Tab.ADVANCED
             "avance:modele" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalReady) }
+            "avance:modeles" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalGallery) }
+            "avance:infos" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalInfo) }
+            "avance:pages" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalPages) }
+            "avance:profils" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.Profiles) }
+            "avance:danger" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.Danger) }
             "avance:profil" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.NewProfile) }
             "studio" -> scope.launch {
                 val b = runCatching { batches(Services.router.users()).firstOrNull() }.getOrNull()
@@ -188,7 +206,8 @@ fun AppRoot(activity: Activity) {
                     o.startsWith("profil:") -> nav.open(Overlay.Studio("Profil ${o.removePrefix("profil:")}", profile = o.removePrefix("profil:")))
                     // « avance:page:<fichier> », « avance:danger:<supprimer:profil|constat> »
                     o.startsWith("avance:page:") -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalPage(o.removePrefix("avance:page:"))) }
-                    o.startsWith("avance:danger:") -> { nav.tab = Tab.ADVANCED; nav.advDialog = o.removePrefix("avance:danger:") }
+                    o.startsWith("avance:modele:") -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalTemplate(o.removePrefix("avance:modele:"))) }
+                    o.startsWith("avance:danger:") -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.Danger); nav.advDialog = o.removePrefix("avance:danger:") }
                 }
             }
         }
@@ -269,6 +288,12 @@ fun AppRoot(activity: Activity) {
         is Overlay.PortalPage -> { PortalPageScreen(activity, nav, o.rel); return }
         is Overlay.PortalReady -> { PortalReadyScreen(activity, nav); return }
         is Overlay.NewProfile -> { NewProfileScreen(activity, nav); return }
+        is Overlay.PortalGallery -> { PortalGalleryScreen(activity, nav); return }
+        is Overlay.PortalTemplate -> { PortalTemplateScreen(activity, nav, o.id); return }
+        is Overlay.PortalInfo -> { PortalInfoScreen(activity, nav); return }
+        is Overlay.PortalPages -> { PortalPagesScreen(activity, nav); return }
+        is Overlay.Profiles -> { ProfilesScreen(activity, nav); return }
+        is Overlay.Danger -> { DangerScreen(activity, nav); return }
         is Overlay.MikhmonUrl, null -> {}
     }
 

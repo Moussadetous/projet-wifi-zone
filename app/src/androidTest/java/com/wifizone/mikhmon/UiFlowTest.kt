@@ -14,6 +14,8 @@ import com.wifizone.mikhmon.account.RouterLicence
 import com.wifizone.mikhmon.account.RouterSlots
 import com.wifizone.mikhmon.advanced.PortalDesign
 import com.wifizone.mikhmon.advanced.Profiles
+import com.wifizone.mikhmon.advanced.portals.PortalCatalog
+import com.wifizone.mikhmon.advanced.portals.PortalMode
 import com.wifizone.mikhmon.remote.RemoteAccess
 import com.wifizone.mikhmon.remote.RemotePlan
 import com.wifizone.mikhmon.testing.FakeRouterOs
@@ -81,7 +83,8 @@ class UiFlowTest {
         val end = OffsetDateTime.now(ZoneOffset.UTC).plusDays(if (status == "trial") days else -1).withNano(0).toString()
         val pend = if (pending == null) "null" else "{\"item\":\"$pending\",\"item_name\":\"\",\"price\":4000,\"amount\":5000,\"at\":\"$end\"}"
         return """{"user":{"id":"u1","name":"Awa Traoré","email":"awa@gmail.com","balance":1000},
-            "app":{"id":"mikhmon-droid","name":"Mikhmon Android","trial_days":7,"lifetime_price":4000,"item_price":1000,"item_prices":{}},
+            "app":{"id":"mikhmon-droid","name":"Mikhmon Android","trial_days":7,"lifetime_price":4000,"item_price":1000,
+              "item_prices":{"portail-palier-1":1000,"portail-palier-2":3000,"portail-palier-3":5000,"portail-palier-4":10000,"portail-palier-5":20000}},
             "license":{"status":"$status","trial_end":"$end","days_left":$days},
             "items":[${items.joinToString(",") { "\"$it\"" }}],
             "pending":$pend,
@@ -308,6 +311,35 @@ class UiFlowTest {
         assertTrue(f.profiles.none { it["name"] == "2-heures" })
         assertEquals(com.wifizone.mikhmon.testing.FakeRouterOs.DEFAULT_LOGIN, String(f.files["hotspot/login.html"]!!))
         assertTrue(f.ftpDisabled)
+    }
+
+    /**
+     * Modèles de portail : accueil en tuiles, galerie par paliers, aperçu d'un modèle débloqué et d'un modèle à débloquer,
+     * « Mes informations », puis installation automatique (tarifs des profils, mode de connexion compris tout seul).
+     */
+    @Test fun portalTemplates() {
+        routerReady()
+        val f = fake!!
+        Services.advanced.resetRouter()
+        Services.account.seedForTests(account("lifetime", listOf("portail-palier-2")))
+        open("avance", 8000, "33-avance-accueil")
+        open("avance:modeles", 6000, "34-modeles-galerie")
+        open("avance:modele:kente", 7000, "35-modele-kente")
+        open("avance:modele:elite", 7000, "36-modele-elite-a-debloquer")
+        open("avance:infos", 5000, "37-mes-informations")
+        val prep = runBlocking { Services.advanced.prepare() }
+        assertEquals("Tickets Mikhmon code = mot de passe", PortalMode.CODE, prep.data.mode)
+        assertEquals(listOf("1 jour", "1 semaine", "1 mois"), prep.data.plans.map { it.fr })
+        assertEquals("2 500 F", prep.data.plans[1].price)
+        val kente = PortalCatalog.find("kente")!!
+        val written = runBlocking { Services.advanced.install(kente, prep.data.copy(phone = "+226 70 00 00 00", info = listOf("Boutique Awa, marché central")), "226") }
+        assertEquals(listOf("login.html", "alogin.html"), written)
+        val login = String(f.files["hotspot/login.html"]!!)
+        assertTrue(login.contains("Boutique Awa") && login.contains("var M='code'") && login.contains("2 500 F"))
+        assertTrue(String(f.files["hotspot/alogin.html"]!!).contains("Connexion réussie"))
+        assertTrue("FTP refermé", f.ftpDisabled)
+        assertEquals("kente", Services.advanced.infos.installed()?.first)
+        open("avance", 5000, "38-avance-modele-installe")
     }
 
     /** Accès à vie : 3 routeurs au plus ; le 4e est refusé, un routeur retiré libère sa place au bout de 30 jours. */

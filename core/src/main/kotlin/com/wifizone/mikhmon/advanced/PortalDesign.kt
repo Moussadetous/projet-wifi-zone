@@ -166,7 +166,7 @@ $contact
         if (!h.contains("\$(link-login-only)") && !h.contains("\$(link-login)")) p += "le formulaire n'envoie plus vers \$(link-login-only)"
         if (!Regex("name\\s*=\\s*\"?username").containsMatchIn(h)) p += "le champ « username » (code du ticket) a disparu"
         if (!Regex("name\\s*=\\s*\"?password").containsMatchIn(h)) p += "le champ « password » a disparu"
-        if (h.contains("\$(chap-id)") && !h.contains("md5.js")) p += "le script md5.js n'est plus chargé (connexion chiffrée)"
+        if (h.contains("\$(chap-id)") && !h.contains("md5.js") && !h.contains("function hexmd5")) p += "le script md5.js n'est plus chargé (connexion chiffrée)"
         return p
     }
 }
