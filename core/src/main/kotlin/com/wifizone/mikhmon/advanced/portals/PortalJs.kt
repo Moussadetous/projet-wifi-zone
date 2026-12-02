@@ -43,7 +43,7 @@ window.onpageshow=function(){var b=document.getElementById('go');if(b)b.classNam
     const val RING = "function secs(t){t=String(t||'');var s=0,a,r=/(\\d+)([wdhms])/g,k={w:604800,d:86400,h:3600,m:60,s:1};while((a=r.exec(t)))s+=a[1]*k[a[2]];" +
         "a=t.match(/(\\d+):(\\d+):(\\d+)/);if(a)s+=a[1]*3600+a[2]*60+a[3]*1;return s}" +
         "function fmt(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);function z(n){return(n<10?'0':'')+n}" +
-        "return(d?d+' j ':'')+(d||h?h+' h ':'')+z(m)+' min '+(d?'':z(x)+' s')}" +
+        "return d?d+' j '+h+' h':h?h+' h '+z(m)+' min':m+' min '+z(x)+' s'}" +
         "(function(){var e=document.getElementById('ring');if(!e)return;var l=secs(e.getAttribute('data-left')),u=secs(e.getAttribute('data-used'));if(!l)return;" +
         "var c=e.querySelector('.rv'),t=document.getElementById('left'),t0=Date.now();function draw(){var left=Math.max(0,l-(Date.now()-t0)/1000);" +
         "if(c)c.style.strokeDashoffset=(301.6*(1-left/(l+u))).toFixed(1);if(t)t.textContent=fmt(left)}draw();setInterval(draw,1000)})();"
