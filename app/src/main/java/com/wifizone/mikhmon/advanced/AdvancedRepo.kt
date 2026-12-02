@@ -95,15 +95,16 @@ class AdvancedRepo(private val ctx: Context) {
     }
 
     /** Lit le constat déjà pris (sans contacter le routeur pour les pages). */
-    suspend fun constatInfo(): Constat.Meta? = constatStore().meta().also { _constat.value = it }
+    suspend fun constatInfo(): Constat.Meta? = runCatching { constatStore().meta() }.getOrNull()?.also { _constat.value = it }
 
     fun text(p: PortalState, rel: String): String = runCatching { PortalCopy.safe(p.local, rel).readText() }.getOrDefault("")
 
     private suspend fun versionsDir(rel: String) = File(base(), "versions/" + rel.replace('/', '_'))
 
     /** Versions précédentes d'une page (plus récente d'abord) : date → fichier. */
-    suspend fun versions(rel: String): List<Pair<Long, File>> =
+    suspend fun versions(rel: String): List<Pair<Long, File>> = runCatching {
         (versionsDir(rel).listFiles() ?: emptyArray()).mapNotNull { f -> f.name.toLongOrNull()?.let { it to f } }.sortedByDescending { it.first }
+    }.getOrDefault(emptyList())
 
     /** Enregistre une page sur le routeur ; l'ancienne version est gardée sur le téléphone. */
     suspend fun save(rel: String, bytes: ByteArray) = lock.withLock {
