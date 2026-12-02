@@ -32,6 +32,51 @@ class FakeRouterOs(
     /** Adresses autorisées pour le service API (vide : toutes). */
     var apiAddress = ""
 
+    /** Profils d'utilisateurs (modifiables : ajout, suppression, réglages). */
+    val profiles = mutableListOf(
+        mutableMapOf(".id" to "*P0", "name" to "default", "shared-users" to "1", "default" to "true", "status-autorefresh" to "1m"),
+        mutableMapOf(".id" to "*P1", "name" to "1jour", "shared-users" to "1", "rate-limit" to "2M/5M", "status-autorefresh" to "1m",
+            "on-login" to ":put (\",rem,500,1d,500,,Disable,\"); {:local comment [ /ip hotspot user get]}"),
+        mutableMapOf(".id" to "*P2", "name" to "semaine", "shared-users" to "1", "rate-limit" to "5M/10M", "status-autorefresh" to "1m",
+            "on-login" to ":put (\",rem,2500,7d,2500,,Disable,\"); {}"),
+        mutableMapOf(".id" to "*P3", "name" to "mois", "shared-users" to "2", "rate-limit" to "10M/20M", "status-autorefresh" to "1m",
+            "on-login" to ":put (\",remc,8000,30d,8000,,Disable,\"); {}"),
+    )
+    val schedulers = mutableListOf(
+        mutableMapOf(".id" to "*C1", "name" to "1jour", "start-time" to "03:21:44", "interval" to "00:02:31", "on-event" to ":local x", "disabled" to "false", "comment" to "Monitor Profile 1jour"),
+    )
+
+    /** Scripts : ventes enregistrées par Mikhmon (et la liste des routeurs de l'accès à vie). */
+    val scripts = mutableListOf(
+        mutableMapOf(".id" to "*S1", "name" to "nov/17/2026-|-08:12:40-|-QJ5D2M-|-500-|-10.5.50.18-|-AA:BB:CC:00:11:22-|-1d-|-1jour-|-vc-482-11.17.26-", "owner" to "nov2026", "comment" to "mikhmon"),
+        mutableMapOf(".id" to "*S2", "name" to "nov/17/2026-|-09:30:02-|-K7M4Q2-|-500-|-10.5.50.23-|-3C:2E:FF:41:8A:10-|-1d-|-1jour-|-vc-482-11.17.26-", "owner" to "nov2026", "comment" to "mikhmon"),
+        mutableMapOf(".id" to "*S3", "name" to "nov/16/2026-|-18:02:13-|-wz-48213-|-2500-|-10.5.50.31-|-A4:50:46:12:CC:07-|-7d-|-semaine-|-up-915-11.16.26-", "owner" to "nov2026", "comment" to "mikhmon"),
+    )
+    /** Numéro de série (pour simuler un autre routeur). */
+    var serial = "HEX0A1B2C3D"
+
+    /** Fichiers du routeur (chemin → contenu ; null = dossier), dont les pages du portail captif. */
+    val files = linkedMapOf<String, ByteArray?>(
+        "hotspot" to null,
+        "hotspot/login.html" to DEFAULT_LOGIN.toByteArray(),
+        "hotspot/status.html" to "<html><body><h1>\$(identity)</h1><p>Bienvenue \$(username)</p><p>Temps restant : \$(session-time-left)</p><a href=\"\$(link-logout)\">Déconnexion</a></body></html>".toByteArray(),
+        "hotspot/logout.html" to "<html><body><h1>Au revoir \$(username)</h1></body></html>".toByteArray(),
+        "hotspot/alogin.html" to "<html><head><meta http-equiv=\"refresh\" content=\"2; url=\$(link-redirect)\"></head><body>Connecté</body></html>".toByteArray(),
+        "hotspot/error.html" to "<html><body>Erreur : \$(error)</body></html>".toByteArray(),
+        "hotspot/md5.js" to "function hexMD5(s){return s}".toByteArray(),
+        "hotspot/errors.txt" to "invalid-password = code invalide".toByteArray(),
+        "hotspot/img" to null,
+        "hotspot/img/logo.png" to ByteArray(6000) { (it * 31 % 251).toByte() },
+        "flash" to null,
+    )
+    /** Service FTP du routeur : fermé au départ (l'application doit l'ouvrir puis le refermer). */
+    var ftpDisabled = true
+    /** Connexions FTP réussies (pour les tests). */
+    val ftpLogins = AtomicInteger(0)
+    private val ftpServer = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    private val fileIds = HashMap<String, String>()
+    private fun fileId(path: String) = synchronized(fileIds) { fileIds.getOrPut(path) { "*F" + (fileIds.size + 1) } }
+
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = server.localPort
     private val ids = AtomicInteger(100)
@@ -76,16 +121,39 @@ class FakeRouterOs(
                 "total-hdd-space" to "16777216", "architecture-name" to "arm", "cpu-count" to "4"))
             "/system/clock/print" -> listOf(re("time-zone-name" to "Africa/Ouagadougou", "date" to "2026-11-17", "time" to "14:05:00"))
             "/ip/hotspot/print" -> listOf(re("name" to "hotspot1", "profile" to "hsprof1", "interface" to "bridge-hotspot"))
-            "/ip/hotspot/profile/print" -> listOf(re("name" to "hsprof1", "dns-name" to "wifi.zone"))
-            "/ip/hotspot/user/profile/print" -> listOf(
-                re(".id" to "*P0", "name" to "default", "shared-users" to "1"),
-                re(".id" to "*P1", "name" to "1jour", "shared-users" to "1", "rate-limit" to "2M/5M",
-                    "on-login" to ":put (\",rem,500,1d,500,,Disable,\"); {:local comment [ /ip hotspot user get]}"),
-                re(".id" to "*P2", "name" to "semaine", "shared-users" to "1", "rate-limit" to "5M/10M",
-                    "on-login" to ":put (\",rem,2500,7d,2500,,Disable,\"); {}"),
-                re(".id" to "*P3", "name" to "mois", "shared-users" to "2", "rate-limit" to "10M/20M",
-                    "on-login" to ":put (\",remc,8000,30d,8000,,Disable,\"); {}"),
-            )
+            "/ip/hotspot/profile/print" -> listOf(
+                re(".id" to "*H1", "name" to "hsprof1", "dns-name" to "wifi.zone", "html-directory" to "hotspot", "default" to "false"),
+                re(".id" to "*H0", "name" to "default", "dns-name" to "", "html-directory" to "hotspot", "default" to "true"))
+            "/ip/hotspot/user/profile/print" -> rows(profiles, query)
+            "/ip/hotspot/user/profile/add" -> {
+                if (profiles.any { it["name"] == args["name"] }) listOf(listOf("!trap", "=message=failure: already have such name"))
+                else {
+                    val id = "*P" + ids.incrementAndGet()
+                    profiles += (mutableMapOf(".id" to id) + args).toMutableMap()
+                    listOf(listOf("!done", "=ret=$id"))
+                }
+            }
+            "/ip/hotspot/user/profile/remove" -> { profiles.removeAll { it[".id"] == args[".id"] }; emptyList() }
+            "/ip/hotspot/user/profile/set" -> { profiles.firstOrNull { it[".id"] == args[".id"] }?.putAll(args - ".id"); emptyList() }
+            "/system/scheduler/print" -> rows(schedulers, query)
+            "/system/scheduler/add" -> { val id = "*C" + ids.incrementAndGet(); schedulers += (mutableMapOf(".id" to id) + args).toMutableMap(); listOf(listOf("!done", "=ret=$id")) }
+            "/system/scheduler/set" -> { schedulers.firstOrNull { it[".id"] == args[".id"] }?.putAll(args - ".id"); emptyList() }
+            "/system/scheduler/remove" -> { schedulers.removeAll { it[".id"] == args[".id"] }; emptyList() }
+            "/file/print" -> files.entries.toList().filter { e -> query["name"]?.let { it.trim('/') == e.key } ?: true }.map { (k, v) ->
+                val kv = mutableListOf(".id" to fileId(k), "name" to k, "type" to (if (v == null) "directory" else k.substringAfterLast('.') + " file"))
+                if (v != null) { kv += "size" to v.size.toString(); if (v.size < 4096) kv += "contents" to String(v) }
+                re(*kv.toTypedArray())
+            }
+            "/file/set" -> {
+                val k = files.keys.firstOrNull { fileId(it) == args[".id"] || it == args["numbers"] }
+                if (k != null && args.containsKey("contents")) files[k] = args["contents"]!!.toByteArray()
+                emptyList()
+            }
+            "/file/remove" -> {
+                val k = files.keys.firstOrNull { fileId(it) == args[".id"] || it == args["numbers"] }
+                if (k != null) files.keys.removeAll { it == k || it.startsWith("$k/") }
+                emptyList()
+            }
             "/ip/hotspot/user/print" -> users.filter { u -> (query["comment"]?.let { u.comment == it } ?: true) && (query["name"]?.let { u.name == it } ?: true) }.map { u ->
                 re(".id" to u.id, "name" to u.name, "password" to u.password, "profile" to u.profile, "comment" to u.comment,
                     "disabled" to u.disabled.toString(), "uptime" to u.uptime, "bytes-in" to u.bytesIn.toString(), "bytes-out" to u.bytesOut.toString(),
@@ -131,12 +199,11 @@ class FakeRouterOs(
                 re(".id" to "*L4", "time" to "12:02:11", "topics" to "system,info,account", "message" to "user admin logged in from 10.5.50.2 via api"),
                 re(".id" to "*L5", "time" to "11:47:33", "topics" to "dhcp,info", "message" to "dhcp-hotspot assigned 10.5.50.40 to F0:99:BF:7A:31:2D"),
             )
-            "/system/script/print" -> listOf(
-                re(".id" to "*S1", "name" to "nov/17/2026-|-08:12:40-|-QJ5D2M-|-500-|-10.5.50.18-|-AA:BB:CC:00:11:22-|-1d-|-1jour-|-vc-482-11.17.26-", "owner" to "nov2026", "comment" to "mikhmon"),
-                re(".id" to "*S2", "name" to "nov/17/2026-|-09:30:02-|-K7M4Q2-|-500-|-10.5.50.23-|-3C:2E:FF:41:8A:10-|-1d-|-1jour-|-vc-482-11.17.26-", "owner" to "nov2026", "comment" to "mikhmon"),
-                re(".id" to "*S3", "name" to "nov/16/2026-|-18:02:13-|-wz-48213-|-2500-|-10.5.50.31-|-A4:50:46:12:CC:07-|-7d-|-semaine-|-up-915-11.16.26-", "owner" to "nov2026", "comment" to "mikhmon"),
-            )
-            "/system/routerboard/print" -> listOf(re("routerboard" to "true", "model" to "RB952Ui-5ac2nD", "serial-number" to "HEX0A1B2C3D"))
+            "/system/script/print" -> rows(scripts, query)
+            "/system/script/add" -> { val id = "*S" + ids.incrementAndGet(); scripts += (mutableMapOf(".id" to id) + args).toMutableMap(); listOf(listOf("!done", "=ret=$id")) }
+            "/system/script/set" -> { scripts.firstOrNull { it[".id"] == args[".id"] }?.putAll(args - ".id"); emptyList() }
+            "/system/script/remove" -> { scripts.removeAll { it[".id"] == args[".id"] }; emptyList() }
+            "/system/routerboard/print" -> listOf(re("routerboard" to "true", "model" to "RB952Ui-5ac2nD", "serial-number" to serial))
             "/ip/firewall/filter/print" -> filter.map { f -> re(*f.entries.map { it.key to it.value }.toTypedArray()) }
             "/ip/firewall/filter/add" -> {
                 val id = "*" + (filter.size + 10)
@@ -149,8 +216,13 @@ class FakeRouterOs(
             "/ip/service/print" -> listOf(
                 re(".id" to "*S1", "name" to "api", "port" to "8728", "address" to apiAddress, "disabled" to "false"),
                 re(".id" to "*S2", "name" to "winbox", "port" to "8291", "address" to "", "disabled" to "false"),
+                re(".id" to "*S3", "name" to "ftp", "port" to ftpServer.localPort.toString(), "address" to "", "disabled" to ftpDisabled.toString()),
             )
-            "/ip/service/set" -> { if (args[".id"] == "*S1") args["address"]?.let { apiAddress = it }; emptyList() }
+            "/ip/service/set" -> {
+                if (args[".id"] == "*S1") args["address"]?.let { apiAddress = it }
+                if (args[".id"] == "*S3") args["disabled"]?.let { ftpDisabled = it == "yes" || it == "true" }
+                emptyList()
+            }
             "/ip/cloud/print" -> listOf(re(*(listOf("ddns-enabled" to "auto", "status" to "updated", "public-address" to "41.203.12.7") +
                 (if (bth) listOf("back-to-home-vpn" to bthState, "vpn-status" to (if (bthState == "enabled") "BTH VPN is ready (using relay)" else "BTH VPN is disabled"))
                 else emptyList())).toTypedArray()))
@@ -181,7 +253,61 @@ class FakeRouterOs(
         }
     }
 
+    /** Lignes d'une liste, filtrées par les requêtes « ?clé=valeur ». */
+    private fun rows(list: List<Map<String, String>>, query: Map<String, String>) =
+        list.filter { m -> query.all { (k, v) -> m[k].orEmpty() == v } }.map { m -> listOf("!re") + m.map { "=${it.key}=${it.value}" } }
+
+    /** Petit serveur FTP (mode passif) sur les mêmes fichiers. */
+    private fun serveFtp() {
+        thread(isDaemon = true) {
+            while (!ftpServer.isClosed) {
+                val c = runCatching { ftpServer.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    c.use {
+                        val rd = c.getInputStream().bufferedReader(); val wr = c.getOutputStream()
+                        fun say(t: String) { wr.write((t + "\r\n").toByteArray()); wr.flush() }
+                        if (ftpDisabled) { say("421 Service not available"); return@use }
+                        say("220 Mon Routeur FTP server (MikroTik 7.16.1) ready")
+                        var u = ""; var logged = false; var pasv: ServerSocket? = null
+                        runCatching {
+                            while (true) {
+                                val line = rd.readLine() ?: break
+                                val cmd = line.substringBefore(' ').uppercase(); val arg = line.substringAfter(' ', "").trim()
+                                val path = arg.trim('/')
+                                when {
+                                    cmd == "USER" -> { u = arg; say("331 Password required for $arg") }
+                                    cmd == "PASS" -> if (u == user && arg == pass) { logged = true; ftpLogins.incrementAndGet(); say("230 User $u logged in") } else say("530 Login incorrect")
+                                    cmd == "QUIT" -> { say("221 Closing"); break }
+                                    !logged -> say("530 Please login with USER and PASS")
+                                    cmd == "TYPE" -> say("200 Type set to I")
+                                    cmd == "EPSV" -> { pasv = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")); say("229 Entering Extended Passive Mode (|||${pasv!!.localPort}|)") }
+                                    cmd == "PASV" -> { pasv = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")); val p = pasv!!.localPort; say("227 Entering Passive Mode (127,0,0,1,${p / 256},${p % 256})") }
+                                    cmd == "RETR" -> {
+                                        val b = synchronized(this) { files[path] }
+                                        if (b == null) { say("550 $path: No such file"); pasv?.close() }
+                                        else { say("150 Opening BINARY mode data connection"); pasv!!.accept().use { d -> d.getOutputStream().write(b) }; pasv?.close(); say("226 Transfer complete") }
+                                    }
+                                    cmd == "STOR" -> {
+                                        say("150 Opening BINARY mode data connection")
+                                        val b = pasv!!.accept().use { d -> d.getInputStream().readBytes() }; pasv?.close()
+                                        synchronized(this) { files[path] = b }
+                                        say("226 Transfer complete")
+                                    }
+                                    cmd == "MKD" -> { synchronized(this) { if (!files.containsKey(path)) files[path] = null }; say("257 \"/$path\" created") }
+                                    cmd == "DELE" -> { synchronized(this) { files.remove(path) }; say("250 DELE command successful") }
+                                    else -> say("502 Command not implemented")
+                                }
+                            }
+                        }
+                        runCatching { pasv?.close() }
+                    }
+                }
+            }
+        }
+    }
+
     fun start(): FakeRouterOs {
+        serveFtp()
         thread(isDaemon = true) {
             while (!server.isClosed) {
                 val c = runCatching { server.accept() }.getOrNull() ?: break
@@ -213,5 +339,41 @@ class FakeRouterOs(
         return this
     }
 
-    override fun close() { runCatching { server.close() } }
+    override fun close() { runCatching { server.close() }; runCatching { ftpServer.close() } }
+
+    companion object {
+        /** login.html d'origine de RouterOS (simplifié), avec CHAP et md5.js. */
+        val DEFAULT_LOGIN = """<html>
+<head><title>mikrotik hotspot > login</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+</head>
+<body>
+${'$'}(if chap-id)
+<form name="sendin" action="${'$'}(link-login-only)" method="post">
+<input type="hidden" name="username" /><input type="hidden" name="password" />
+<input type="hidden" name="dst" value="${'$'}(link-orig)" /><input type="hidden" name="popup" value="true" />
+</form>
+<script type="text/javascript" src="/md5.js"></script>
+<script type="text/javascript">
+function doLogin() {
+  document.sendin.username.value = document.login.username.value;
+  document.sendin.password.value = hexMD5('${'$'}(chap-id)' + document.login.password.value + '${'$'}(chap-challenge)');
+  document.sendin.submit();
+  return false;
+}
+</script>
+${'$'}(endif)
+<h2>${'$'}(identity)</h2>
+<p>Please log on to use the internet hotspot service</p>
+<form name="login" action="${'$'}(link-login-only)" method="post" ${'$'}(if chap-id) onSubmit="return doLogin()" ${'$'}(endif)>
+<input type="hidden" name="dst" value="${'$'}(link-orig)" /><input type="hidden" name="popup" value="true" />
+login <input name="username" type="text" value="${'$'}(username)"/>
+password <input name="password" type="password"/>
+<input type="submit" value="OK" />
+</form>
+${'$'}(if error)<br /><div style="color: #FF8080; font-size: 14px">${'$'}(error)</div>${'$'}(endif)
+</body>
+</html>
+"""
+    }
 }

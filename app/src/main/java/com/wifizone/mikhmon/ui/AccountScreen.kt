@@ -115,6 +115,21 @@ fun AccountScreen(activity: Activity, nav: Nav) {
                     ?: "Gagnez l'accès à distance en invitant vos amis") { nav.open(Overlay.Referral) }
                 if (r != null && r.canUseCode && r.referredBy == null) Line(Icons.KEY, "Saisir le code d'un parrain", "Un ami vous a fait découvrir l'application ?") { nav.open(Overlay.Referral) }
             }
+            if (acc?.status == "lifetime") {
+                val mine by com.wifizone.mikhmon.account.RouterLicence.slots.collectAsState()
+                val cur by com.wifizone.mikhmon.account.RouterLicence.current.collectAsState()
+                val active = mine.filter { it.active }.sortedBy { it.added }
+                SectionTitle("Mes routeurs (accès à vie) : ${active.size.coerceAtMost(com.wifizone.mikhmon.account.RouterLicence.LIMIT)} / ${com.wifizone.mikhmon.account.RouterLicence.LIMIT}")
+                Panel(Modifier.fillMaxWidth(), padding = 4.dp) {
+                    if (active.isEmpty()) Line(Icons.WIFI, "Aucun routeur enregistré", "Il s'enregistre à la première connexion", Brand.Muted) {}
+                    active.forEach { sl ->
+                        Line(Icons.WIFI, sl.name.ifBlank { "Routeur" } + if (sl.hash == cur) " (connecté)" else "",
+                            "depuis le " + java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRANCE).format(java.util.Date(sl.added))) {}
+                    }
+                }
+                Text("Votre accès à vie fonctionne sur ${com.wifizone.mikhmon.account.RouterLicence.LIMIT} routeurs au plus.",
+                    color = Brand.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 6.dp, top = 6.dp))
+            }
             SectionTitle("Routeur")
             Panel(Modifier.fillMaxWidth(), padding = 4.dp) {
                 Line(Icons.WIFI, "Modifier la connexion au routeur", settings?.let { "${it.routerUser}@${it.routerIp}" }) { nav.open(Overlay.Setup) }

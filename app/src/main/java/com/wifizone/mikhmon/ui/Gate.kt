@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -260,4 +261,68 @@ fun Perks(items: List<String>) {
 @Composable
 fun Loading(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Brand.Indigo) }
+}
+
+/** Accès à vie déjà utilisé sur 3 routeurs : ce routeur-ci est refusé. On peut retirer un ancien routeur. */
+@Composable
+fun RouterLimitScreen(acc: com.wifizone.mikhmon.account.MproCore.Account, onRouterSettings: () -> Unit) {
+    val refused by com.wifizone.mikhmon.account.RouterLicence.refused.collectAsState()
+    val all by com.wifizone.mikhmon.account.RouterLicence.slots.collectAsState()
+    val scope = rememberCoroutineScope()
+    var remove by remember { mutableStateOf<com.wifizone.mikhmon.account.RouterSlots.Slot?>(null) }
+    val fmt = remember { java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRANCE) }
+    val limit = com.wifizone.mikhmon.account.RouterLicence.LIMIT
+    val days = com.wifizone.mikhmon.account.RouterLicence.cooldownDays
+    Column(
+        Modifier.fillMaxSize().background(Brand.Bg).verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(30.dp))
+        Box(Modifier.size(96.dp).clip(CircleShape).background(Brand.Premium), contentAlignment = Alignment.Center) { VIcon(Icons.LOCK, Color.White, size = 46.dp) }
+        Spacer(Modifier.height(22.dp))
+        Text("Accès à vie : $limit routeurs maximum", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text("Votre accès à vie est déjà utilisé sur $limit routeurs. Celui auquel ce téléphone est connecté n'en fait pas partie.",
+            style = MaterialTheme.typography.bodyLarge, color = Brand.Muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(18.dp))
+        Panel(Modifier.fillMaxWidth()) {
+            Text("Vos routeurs", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(6.dp))
+            all.filter { it.active }.sortedBy { it.added }.forEachIndexed { i, s ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.WIFI, if (i < limit) Brand.Indigo else Brand.Muted, 36.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name.ifBlank { "Routeur ${i + 1}" }, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("depuis le ${fmt.format(java.util.Date(s.added))}", color = Brand.Muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton({ remove = s }) { Text("Retirer", color = Brand.Red) }
+                }
+            }
+            val cooling = all.filter { !it.active && System.currentTimeMillis() - it.freed < days * 86_400_000L }
+            if (cooling.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                cooling.forEach { Text("« ${it.name.ifBlank { "Routeur" }} » retiré : place libre le ${fmt.format(java.util.Date(it.freed + days * 86_400_000L))}.",
+                    color = Brand.Orange, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        refused?.freeAt?.let {
+            Spacer(Modifier.height(10.dp))
+            Text("Une place se libère le ${fmt.format(java.util.Date(it))} : ce routeur pourra alors l'utiliser.", color = Brand.Indigo, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Vous avez changé de routeur ? Retirez l'ancien : sa place se libère au bout de $days jours.",
+            color = Brand.Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(6.dp))
+        Text("Connecté : ${acc.name} · ${acc.email}", color = Brand.Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(14.dp))
+        TextButton(onRouterSettings) { Text("Utiliser un autre routeur (paramètres)", color = Brand.Indigo) }
+    }
+    remove?.let { s ->
+        AlertDialog(onDismissRequest = { remove = null },
+            title = { Text("Retirer « ${s.name.ifBlank { "ce routeur" }} » ?") },
+            text = { Text("Il ne pourra plus utiliser votre accès à vie. Sa place se libère dans $days jours (pour éviter les échanges de compte).") },
+            confirmButton = { TextButton({ remove = null; scope.launch { com.wifizone.mikhmon.account.RouterLicence.free(s.hash) } }) { Text("Retirer", color = Brand.Red) } },
+            dismissButton = { TextButton({ remove = null }) { Text("Annuler") } })
+    }
 }

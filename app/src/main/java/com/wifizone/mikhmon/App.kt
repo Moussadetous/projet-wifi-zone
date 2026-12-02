@@ -27,6 +27,8 @@ object Services {
     val settings by lazy { SettingsStore(app) }
     val router by lazy { RouterRepo(app) }
     val design by lazy { DesignStore(app) }
+    /** Paramètres avancés : portail captif, profils, premier constat. */
+    val advanced by lazy { com.wifizone.mikhmon.advanced.AdvancedRepo(app) }
 
     /** Comptes des applications : la boutique MPro (nom de domaine, puis adresse Cloudflare qui ne change jamais). */
     val account by lazy {

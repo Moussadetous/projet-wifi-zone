@@ -167,6 +167,17 @@ object Icons {
     val CHECK = Icon("check", "Valide", null, VPath().moveTo(4.5f, 12.5f).lineTo(9.5f, 17.5f).lineTo(19.5f, 6.5f), 2.8f)
 
     /** Icônes proposées pour le motif principal des tickets. */
+    /** Réglages (curseurs) : onglet « Avancé » de l'application (pas proposé sur les tickets). */
+    val SLIDERS = Icon("sliders", "Réglages", VPath().circle(8f, 6f, 2.7f).circle(15.5f, 12f, 2.7f).circle(10f, 18f, 2.7f),
+        VPath().moveTo(3.5f, 6f).lineTo(20.5f, 6f).moveTo(3.5f, 12f).lineTo(20.5f, 12f).moveTo(3.5f, 18f).lineTo(20.5f, 18f), 2.2f)
+    /** Corbeille (suppression). */
+    val TRASH = Icon("trash", "Supprimer", VPath().roundRect(6f, 7.5f, 12f, 14f, 2f).roundRect(4f, 4.5f, 16f, 2.2f, 1f).roundRect(9.5f, 2.5f, 5f, 2.4f, 1f))
+    /** Code (balises). */
+    val CODE = Icon("code", "Code", null, VPath().moveTo(8.5f, 7f).lineTo(3.5f, 12f).lineTo(8.5f, 17f).moveTo(15.5f, 7f).lineTo(20.5f, 12f).lineTo(15.5f, 17f).moveTo(13.5f, 4.5f).lineTo(10.5f, 19.5f), 2.2f)
+    /** Retour en arrière (restauration). */
+    val UNDO = Icon("undo", "Revenir", null, VPath().moveTo(9f, 5f).lineTo(4f, 10f).lineTo(9f, 15f).moveTo(4.5f, 10f).lineTo(14f, 10f)
+        .cubicTo(18f, 10f, 20.5f, 12.5f, 20.5f, 15.5f).cubicTo(20.5f, 18.5f, 18f, 20.5f, 14.5f, 20.5f).lineTo(11f, 20.5f), 2.2f)
+
     val ALL = listOf(WIFI, CLOCK, HOURGLASS, CALENDAR, DATA, GAUGE, BOLT, INFINITY, USER, KEY, LOCK, PHONE, CHAT, GLOBE,
         STAR, CROWN, TICKET, SIGNAL, HEART, PLANE, SCISSORS, SHIELD, DOWNLOAD, PRINT, GRID, PLAY, COFFEE, HOME, FLAME, GIFT, SPARKLE, CHECK)
     val MOTIFS = listOf(WIFI, BOLT, STAR, CROWN, FLAME, HEART, GLOBE, SIGNAL, COFFEE, HOME, GIFT, SPARKLE, PLAY, SHIELD, PLANE, TICKET)

@@ -1,0 +1,155 @@
+package com.wifizone.mikhmon.advanced
+
+import android.content.Context
+import com.wifizone.mikhmon.RouterOs
+import com.wifizone.mikhmon.Services
+import com.wifizone.mikhmon.account.RouterSlots
+import com.wifizone.mikhmon.remote.BackToHome
+import com.wifizone.mikhmon.remote.RemoteAccess
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Paramètres avancés du routeur : pages du portail captif (copie de travail sur le téléphone, versions précédentes),
+ * profils de tickets, et « premier constat » (état d'origine, pour tout remettre comme avant).
+ */
+class AdvancedRepo(private val ctx: Context) {
+    data class PortalState(val dir: String, val files: List<RFile>, val local: File, val viaFtp: Boolean, val warning: String? = null)
+
+    private val _portal = MutableStateFlow<Result<PortalState>?>(null)
+    val portal: StateFlow<Result<PortalState>?> = _portal
+    private val _constat = MutableStateFlow<Constat.Meta?>(null)
+    val constat: StateFlow<Constat.Meta?> = _constat
+    /** Change à chaque modification (pour relire profils et pages). */
+    val revision = MutableStateFlow(0)
+    private val lock = Mutex()
+    private var key: String? = null
+
+    /** Dossier de ce routeur sur le téléphone (un par routeur : numéro de série). */
+    private suspend fun base(): File {
+        val k = key ?: Services.router.call { r -> RouterSlots.sha("avance:" + BackToHome.serial(r)).take(12) }.also { key = it }
+        return File(ctx.filesDir, "avance/$k").apply { mkdirs() }
+    }
+
+    fun resetRouter() { key = null; _portal.value = null; _constat.value = null }
+
+    private suspend fun constatStore() = Constat(File(base(), "constat"))
+    private suspend fun work() = File(base(), "portail")
+
+    /**
+     * Opération sur le portail : FTP (ouvert le temps de l'opération), sinon l'API seule pour les petits fichiers.
+     * [block] reçoit le client FTP, ou null sans FTP.
+     */
+    private suspend fun <T> portalOp(block: (RouterOs, RouterFtp?) -> T): Pair<T, Boolean> = Services.router.call { r ->
+        val s = Services.settings.load() ?: throw IllegalStateException("Routeur non configuré")
+        val host = RemoteAccess.bridgeTarget(s).first
+        try {
+            Portal.withFtp(r, host, s.routerUser, s.routerPass, { RemoteAccess.bridgeSocket(host, s) }) { f -> block(r, f) } to true
+        } catch (e: java.io.IOException) {
+            if (e is com.wifizone.mikhmon.RouterOsException) throw e
+            try { block(r, null) to false } catch (e2: PortalException) {
+                throw PortalException("${e2.message}\nLe transfert de fichiers (FTP) du routeur ne répond pas : ${e.message}" +
+                    if (RemoteAccess.remoteMode(s)) "\nÀ distance, le pare-feu du routeur peut le bloquer : réessayez sur le Wi-Fi du routeur." else "")
+            }
+        }
+    }
+
+    /** Lit les pages du portail (copie de travail) et prend le premier constat s'il n'existe pas encore. */
+    suspend fun load(): Result<PortalState> = lock.withLock {
+        val res = runCatching {
+            val local = work()
+            val (st, ftp) = portalOp { r, f ->
+                val dir = Portal.directory(r)
+                val files = Portal.list(r, dir)
+                PortalCopy.download(r, f, files, File(local.parentFile, "portail.tmp"))
+                dir to files
+            }
+            withContext(Dispatchers.IO) {
+                val tmp = File(local.parentFile, "portail.tmp")
+                local.deleteRecursively(); tmp.renameTo(local)
+            }
+            PortalState(st.first, st.second, local, ftp, if (ftp) null else "Transfert de fichiers (FTP) indisponible : seuls les petits fichiers sont lus et modifiés.")
+        }
+        // Premier constat : profils toujours (API) ; pages du portail dès qu'elles ont pu être lues.
+        runCatching { ensureConstat(res.getOrNull()) }
+        _portal.value = res
+        res
+    }
+
+    private suspend fun ensureConstat(p: PortalState?) {
+        val c = constatStore()
+        val m = c.meta()
+        if (m != null && (m.portalOk || p == null)) { _constat.value = m; return }
+        val snap = m?.let { c.profiles() } ?: Services.router.call { Profiles.snapshot(it) }.also { c.saveProfiles(it) }
+        val router = runCatching { Services.router.resource().identity }.getOrDefault("")
+        if (p != null) withContext(Dispatchers.IO) { c.portalDir.deleteRecursively(); p.local.copyRecursively(c.portalDir, overwrite = true) }
+        val meta = Constat.Meta(m?.at ?: System.currentTimeMillis(), m?.router?.ifBlank { null } ?: router, p?.dir ?: m?.portalDir ?: "hotspot", p != null,
+            p?.files?.map { Constat.Entry(it.rel, it.dir, it.size) } ?: emptyList(), snap.profiles.size)
+        c.saveMeta(meta)
+        _constat.value = meta
+    }
+
+    /** Lit le constat déjà pris (sans contacter le routeur pour les pages). */
+    suspend fun constatInfo(): Constat.Meta? = constatStore().meta().also { _constat.value = it }
+
+    fun text(p: PortalState, rel: String): String = runCatching { PortalCopy.safe(p.local, rel).readText() }.getOrDefault("")
+
+    private suspend fun versionsDir(rel: String) = File(base(), "versions/" + rel.replace('/', '_'))
+
+    /** Versions précédentes d'une page (plus récente d'abord) : date → fichier. */
+    suspend fun versions(rel: String): List<Pair<Long, File>> =
+        (versionsDir(rel).listFiles() ?: emptyArray()).mapNotNull { f -> f.name.toLongOrNull()?.let { it to f } }.sortedByDescending { it.first }
+
+    /** Enregistre une page sur le routeur ; l'ancienne version est gardée sur le téléphone. */
+    suspend fun save(rel: String, bytes: ByteArray) = lock.withLock {
+        val p = _portal.value?.getOrNull() ?: throw IllegalStateException("Pages du portail non chargées")
+        ensureConstat(p)
+        val cur = PortalCopy.safe(p.local, rel)
+        if (cur.isFile) withContext(Dispatchers.IO) {
+            val vd = versionsDir(rel).apply { mkdirs() }
+            cur.copyTo(File(vd, System.currentTimeMillis().toString()), overwrite = true)
+            (vd.listFiles() ?: emptyArray()).sortedByDescending { it.name }.drop(15).forEach { it.delete() }
+        }
+        portalOp { r, f ->
+            if (f != null) f.store("${p.dir}/$rel", bytes)
+            else if (!Portal.writeApi(r, "${p.dir}/$rel", bytes)) throw PortalException("« $rel » est trop grand pour être écrit sans FTP.")
+        }
+        withContext(Dispatchers.IO) { cur.parentFile?.mkdirs(); cur.writeBytes(bytes) }
+        revision.value++
+    }
+
+    suspend fun createProfile(p: Profiles.NewProfile) {
+        lock.withLock { ensureConstat(_portal.value?.getOrNull()) }
+        Services.router.call { Profiles.create(it, p) }
+        revision.value++
+    }
+
+    suspend fun deleteProfile(name: String) {
+        lock.withLock { ensureConstat(_portal.value?.getOrNull()) }
+        Services.router.call { Profiles.delete(it, name) }
+        revision.value++
+    }
+
+    /** Remet le routeur comme au premier constat. Renvoie le résumé des changements. */
+    suspend fun restoreConstat(portal: Boolean, profiles: Boolean): List<String> = lock.withLock {
+        val c = constatStore()
+        val m = c.meta() ?: throw PortalException("Aucun constat enregistré pour ce routeur.")
+        val done = ArrayList<String>()
+        if (profiles) {
+            val snap = c.profiles() ?: throw PortalException("Constat des profils illisible.")
+            done += Services.router.call { Profiles.restore(it, snap) }
+        }
+        if (portal) {
+            if (!m.portalOk) throw PortalException("Les pages du portail n'avaient pas pu être lues lors du premier constat.")
+            val (n, _) = portalOp { r, f -> PortalCopy.upload(r, f, m.portalDir, c.portalDir, m.files, removeExtra = true) }
+            done += "$n fichier(s) du portail remis"
+        }
+        revision.value++
+        done
+    }.also { load() }
+}

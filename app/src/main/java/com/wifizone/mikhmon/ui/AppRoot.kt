@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 
 enum class Tab(val label: String, val icon: Icon) {
     HOME("Accueil", Icons.HOME), CLIENTS("Clients", Icons.USER), TRAFFIC("Trafic", Icons.GAUGE),
-    TICKETS("Tickets", Icons.TICKET), MIKHMON("Mikhmon", Icons.GLOBE)
+    TICKETS("Tickets", Icons.TICKET), MIKHMON("Mikhmon", Icons.GLOBE), ADVANCED("Avancé", Icons.SLIDERS)
 }
 
 /** Écrans posés par-dessus les onglets. */
@@ -78,12 +78,18 @@ sealed interface Overlay {
         val unusedOnly: Boolean? = null,
     ) : Overlay
     data class MikhmonUrl(val path: String) : Overlay
+    /** Paramètres avancés : une page du portail captif, le portail tout prêt, un nouveau profil. */
+    data class PortalPage(val rel: String) : Overlay
+    object PortalReady : Overlay
+    object NewProfile : Overlay
 }
 
 class Nav {
     var tab by mutableStateOf(Tab.HOME)
     var overlay by mutableStateOf<Overlay?>(null)
     var mikhmonPath by mutableStateOf<String?>(null)
+    /** Confirmation ouverte dans la zone danger de l'onglet Avancé (« supprimer:<profil> », « constat »). */
+    var advDialog by mutableStateOf<String?>(null)
     /** Navigateur de Mikhmon gardé ouvert : on retrouve la même page en revenant de l'impression. */
     val web = WebHolder()
     fun open(o: Overlay) { overlay = o }
@@ -128,6 +134,11 @@ fun AppRoot(activity: Activity) {
         }
     }
 
+    // Accès à vie : 3 routeurs au plus par compte (vérifié à chaque routeur, aussi hors ligne).
+    LaunchedEffect(account?.status, account?.email, gateChecked) {
+        if (gateChecked) com.wifizone.mikhmon.account.RouterLicence.check()
+    }
+
     // Accès à distance acheté : il s'active tout seul dès que le téléphone est sur le Wi-Fi du routeur.
     val itemsKey = account?.items
     LaunchedEffect(itemsKey, gateChecked) {
@@ -162,6 +173,9 @@ fun AppRoot(activity: Activity) {
             "parrainage" -> nav.open(Overlay.Referral)
             "compte" -> nav.open(Overlay.Account)
             "accueil" -> nav.tab = Tab.HOME
+            "avance" -> nav.tab = Tab.ADVANCED
+            "avance:modele" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalReady) }
+            "avance:profil" -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.NewProfile) }
             "studio" -> scope.launch {
                 val b = runCatching { batches(Services.router.users()).firstOrNull() }.getOrNull()
                 if (b != null) nav.open(Overlay.Studio(b.title, comment = b.comment, templateId = "premium")) else nav.tab = Tab.TICKETS
@@ -172,6 +186,9 @@ fun AppRoot(activity: Activity) {
                 when {
                     o.startsWith("lot:") -> nav.open(Overlay.Studio(o.removePrefix("lot:").let { Batch(it, emptyList()).title }, comment = o.removePrefix("lot:")))
                     o.startsWith("profil:") -> nav.open(Overlay.Studio("Profil ${o.removePrefix("profil:")}", profile = o.removePrefix("profil:")))
+                    // « avance:page:<fichier> », « avance:danger:<supprimer:profil|constat> »
+                    o.startsWith("avance:page:") -> { nav.tab = Tab.ADVANCED; nav.open(Overlay.PortalPage(o.removePrefix("avance:page:"))) }
+                    o.startsWith("avance:danger:") -> { nav.tab = Tab.ADVANCED; nav.advDialog = o.removePrefix("avance:danger:") }
                 }
             }
         }
@@ -206,6 +223,11 @@ fun AppRoot(activity: Activity) {
         Gate(activity, acc, onRouterSettings = { nav.open(Overlay.Setup) }, onSkip = { skipGate = true })
         return
     }
+    val routerRefused by com.wifizone.mikhmon.account.RouterLicence.refused.collectAsState()
+    if (acc != null && acc.status == "lifetime" && routerRefused != null && nav.overlay !is Overlay.Setup) {
+        RouterLimitScreen(acc, onRouterSettings = { nav.open(Overlay.Setup) })
+        return
+    }
 
     // Dernière étape de l'accès à distance : l'autorisation « VPN » qu'Android demande une seule fois.
     val askVpn by RemoteAccess.askPermission.collectAsState()
@@ -235,10 +257,18 @@ fun AppRoot(activity: Activity) {
     when (val o = nav.overlay) {
         is Overlay.Account -> { AccountScreen(activity, nav); return }
         is Overlay.Logs -> { LogScreen(nav); return }
-        is Overlay.Setup -> { SetupScreen(onDone = { MikhmonServer.restart(activity); Services.router.reset(); nav.overlay = null }, onCancel = { nav.overlay = null }); return }
+        is Overlay.Setup -> {
+            SetupScreen(onDone = {
+                MikhmonServer.restart(activity); Services.router.reset(); Services.advanced.resetRouter(); nav.overlay = null
+                scope.launch { com.wifizone.mikhmon.account.RouterLicence.check() }
+            }, onCancel = { nav.overlay = null }); return
+        }
         is Overlay.Studio -> { StudioScreen(activity, nav, o); return }
         is Overlay.Remote -> { RemoteScreen(activity, nav); return }
         is Overlay.Referral -> { ReferralScreen(activity, nav); return }
+        is Overlay.PortalPage -> { PortalPageScreen(activity, nav, o.rel); return }
+        is Overlay.PortalReady -> { PortalReadyScreen(activity, nav); return }
+        is Overlay.NewProfile -> { NewProfileScreen(activity, nav); return }
         is Overlay.MikhmonUrl, null -> {}
     }
 
@@ -269,7 +299,7 @@ fun AppRoot(activity: Activity) {
                     NavigationBarItem(
                         selected = sel, onClick = { nav.tab = t },
                         icon = { VIcon(t.icon, if (sel) Brand.Indigo else Brand.Muted, size = 22.dp) },
-                        label = { Text(t.label, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium) },
+                        label = { Text(t.label, fontSize = 10.5.sp, maxLines = 1, softWrap = false, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = Color(0xFFE0E7FF)),
                     )
                 }
@@ -284,6 +314,7 @@ fun AppRoot(activity: Activity) {
                     Tab.TRAFFIC -> TrafficScreen()
                     Tab.TICKETS -> TicketsScreen(activity, nav)
                     Tab.MIKHMON -> MikhmonWebScreen(activity, nav)
+                    Tab.ADVANCED -> AdvancedScreen(activity, nav)
                 }
             }
         }

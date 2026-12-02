@@ -10,6 +10,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.util.Log
+import com.wifizone.mikhmon.account.RouterLicence
+import com.wifizone.mikhmon.account.RouterSlots
+import com.wifizone.mikhmon.advanced.PortalDesign
+import com.wifizone.mikhmon.advanced.Profiles
 import com.wifizone.mikhmon.remote.RemoteAccess
 import com.wifizone.mikhmon.remote.RemotePlan
 import com.wifizone.mikhmon.testing.FakeRouterOs
@@ -19,6 +23,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import java.time.LocalDate
@@ -45,6 +51,8 @@ class UiFlowTest {
         sh("cmd statusbar collapse")
         // La publicité en grand de l'accès à distance n'est montrée qu'une fois : pas sur les autres captures.
         RemoteAccess.promoShown = true
+        // Aucun routeur déjà enregistré pour l'accès à vie du compte de test.
+        RouterLicence.seedForTests("awa@gmail.com", emptyList())
     }
 
     private fun sh(cmd: String) {
@@ -265,6 +273,64 @@ class UiFlowTest {
         Services.account.seedForTests(account("lifetime"))
         open("parrainage", 3500, "21-parrainage")
         open(null, 5000, "22-accueil-parrainage")
+    }
+
+    /**
+     * Onglet « Avancé » : sans accès à vie, tout est visible mais verrouillé ; avec, portail captif (lu et écrit par
+     * FTP, service refermé ensuite), aperçu, portail tout prêt, nouveau profil, zone danger et retour au premier constat.
+     */
+    @Test fun advancedSettings() {
+        routerReady()
+        val f = fake!!
+        Services.advanced.resetRouter()
+        Services.account.seedForTests(account("trial"))
+        open("avance", 9000, "23-avance-lecture-seule")
+        val first = runBlocking { Services.advanced.constatInfo() }
+        assertTrue("premier constat pris dès la première ouverture", first?.portalOk == true)
+        assertEquals(4, first!!.profiles)
+        assertTrue("FTP refermé après la lecture", f.ftpDisabled)
+
+        Services.account.seedForTests(account("lifetime"))
+        open("avance", 7000, "24-avance")
+        open("avance:page:login.html", 5000, "25-portail-apercu")
+        open("avance:modele", 6000, "26-portail-tout-pret")
+        runBlocking { Services.advanced.save("login.html", PortalDesign.login(PortalDesign.Design("Wifi Zone Ouaga", phone = "+226 70 00 00 00")).toByteArray()) }
+        assertTrue(String(f.files["hotspot/login.html"]!!).contains("Wifi Zone Ouaga"))
+        assertEquals(1, runBlocking { Services.advanced.versions("login.html") }.size)
+        open("avance:page:login.html", 5000, "27-portail-installe")
+        open("avance:profil", 3000, "28-nouveau-profil")
+        runBlocking { Services.advanced.createProfile(Profiles.NewProfile("2 heures", 200, 250, "2h", "1M/2M")) }
+        assertTrue(f.profiles.any { it["name"] == "2-heures" })
+        open("avance:danger:supprimer:semaine", 6000, "29-zone-danger-supprimer")
+        open("avance:danger:constat", 6000, "30-premier-constat")
+        val changes = runBlocking { Services.advanced.restoreConstat(portal = true, profiles = true) }
+        Log.i("UiFlowTest", "Retour au premier constat : $changes")
+        assertTrue(f.profiles.none { it["name"] == "2-heures" })
+        assertEquals(com.wifizone.mikhmon.testing.FakeRouterOs.DEFAULT_LOGIN, String(f.files["hotspot/login.html"]!!))
+        assertTrue(f.ftpDisabled)
+    }
+
+    /** Accès à vie : 3 routeurs au plus ; le 4e est refusé, un routeur retiré libère sa place au bout de 30 jours. */
+    @Test fun lifetimeRouterLimit() {
+        routerReady()
+        Services.account.seedForTests(account("lifetime"))
+        val t0 = System.currentTimeMillis() - 40L * 86_400_000L
+        RouterLicence.seedForTests("awa@gmail.com", listOf(
+            RouterSlots.Slot("a1a1a1a1a1a1a1a1", "Boutique · hAP ax²", t0),
+            RouterSlots.Slot("b2b2b2b2b2b2b2b2", "Maison · hAP ac²", t0 + 86_400_000L),
+            RouterSlots.Slot("c3c3c3c3c3c3c3c3", "Cyber · RB951Ui", t0 + 2 * 86_400_000L)))
+        open(null, 6000, "31-trois-routeurs-maximum")
+        assertNotNull("4e routeur refusé", RouterLicence.refused.value)
+        runBlocking { RouterLicence.free("a1a1a1a1a1a1a1a1") }
+        assertNotNull("place libre dans 30 jours", RouterLicence.refused.value?.freeAt)
+        // La liste est aussi gardée sur le routeur (script qui ne fait rien).
+        assertTrue(fake!!.scripts.any { it["name"] == RouterSlots.SCRIPT })
+        // Liste effacée partout (téléphone et routeur) : le routeur est de nouveau accepté.
+        fake!!.scripts.removeAll { it["name"] == RouterSlots.SCRIPT }
+        RouterLicence.seedForTests("awa@gmail.com", emptyList())
+        runBlocking { RouterLicence.check() }
+        assertNull(RouterLicence.refused.value)
+        open("compte", 3500, "32-compte-mes-routeurs")
     }
 
     @Test fun setupScreen() {
